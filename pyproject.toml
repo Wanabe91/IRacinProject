@@ -1,0 +1,21 @@
+[project]
+name = "iracing-coach"
+version = "0.1.0"
+description = "Анализатор мастерства водителя для iRacing"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.139.2",
+    "numpy>=2.5.1",
+    "pandas>=3.0.3",
+    "pyarrow>=25.0.0",
+    "pytest>=9.1.1",
+    "scipy>=1.18.0",
+    "uvicorn>=0.51.0",
+]
+
+[project.scripts]
+iracing-coach = "iracing_coach.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]

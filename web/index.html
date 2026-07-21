@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>iRacing Coach</title>
+<!--
+  Этап 1a: намеренно голая вёрстка. Задача этой страницы одна — глазами
+  проверить, что цифры сходятся. Дизайн-система и настоящий дашборд приходят
+  на этапе 1b, поверх этого же API.
+-->
+<h1>iRacing Coach</h1>
+
+<div>
+  <label>Сессия: <select id="sessions"></select></label>
+  <label>Круг: <select id="laps"></select></label>
+</div>
+
+<h2>Дельта к эталону</h2>
+<div id="summary">—</div>
+<svg id="chart" width="1000" height="200" style="border:1px solid #999"></svg>
+
+<h2>Потери по поворотам</h2>
+<table id="turns" border="1" cellpadding="3"></table>
+
+<h2>Подсказки</h2>
+<ol id="findings"></ol>
+
+<h2>Метрики круга</h2>
+<table id="metrics" border="1" cellpadding="3"></table>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const get = (url) => fetch(url).then((r) => r.json());
+const fmt = (v, d = 3) => (v === null || v === undefined ? "—" : Number(v).toFixed(d));
+
+async function loadSessions() {
+  const sessions = await get("/api/sessions");
+  $("sessions").innerHTML = sessions
+    .map((s) => `<option value="${s.id}">${s.track} — ${s.car} — ${s.session_type} (${s.laps} кр.)</option>`)
+    .join("");
+  if (sessions.length) loadLaps(sessions[0].id);
+}
+
+async function loadLaps(sessionId) {
+  const laps = await get(`/api/sessions/${sessionId}/laps`);
+  $("laps").innerHTML = laps
+    .map((l) => {
+      const mark = l.is_clean ? "чистый" : `грязный${l.incidents ? ` +${l.incidents}x` : ""}`;
+      return `<option value="${l.id}">круг ${l.lap_no} — ${fmt(l.lap_time)} с — ${mark}</option>`;
+    })
+    .join("");
+  if (laps.length) loadLap(laps[0].id);
+}
+
+async function loadLap(lapId) {
+  const [detail, comparison] = await Promise.all([
+    get(`/api/laps/${lapId}`),
+    get(`/api/compare?lap=${lapId}`).catch(() => null),
+  ]);
+
+  $("metrics").innerHTML = Object.entries(detail.metrics)
+    .map(([k, v]) => `<tr><td>${k}</td><td align="right">${fmt(v, 4)}</td></tr>`)
+    .join("");
+
+  $("findings").innerHTML = detail.findings.length
+    ? detail.findings
+        .map((f) => `<li><b>${fmt(f.time_loss_s)} с</b> [${f.severity}] ${f.message}</li>`)
+        .join("")
+    : "<li>подсказок нет — это эталонный круг либо потери ниже порога</li>";
+
+  if (!comparison) {
+    $("summary").textContent = "эталон не выбран";
+    return;
+  }
+
+  // Дельта считается от линии до линии. На первом круге гонки официальное время
+  // включает старт с решётки, и вычитание показанных времён не сойдётся с
+  // отставанием — в таком случае показываем обе величины явно.
+  const shifted = Math.abs(comparison.lap_duration - comparison.lap_time) > 0.1;
+  $("summary").textContent =
+    `круг ${fmt(comparison.lap_duration)} с против эталона ${fmt(comparison.reference_duration)} с` +
+    ` — отставание ${fmt(comparison.total_delta)} с` +
+    (shifted ? ` (официальное время круга ${fmt(comparison.lap_time)} с — включает старт)` : "");
+
+  $("turns").innerHTML =
+    "<tr><th>поворот</th><th>дельта, с</th></tr>" +
+    comparison.per_turn
+      .map((t) => `<tr><td>${t.turn_no}</td><td align="right">${fmt(t.delta_s)}</td></tr>`)
+      .join("");
+
+  drawDelta(comparison.delta);
+}
+
+function drawDelta(delta) {
+  const w = 1000, h = 200, pad = 10;
+  const limit = Math.max(0.1, ...delta.map(Math.abs));
+  const x = (i) => (i / (delta.length - 1)) * w;
+  const y = (v) => h / 2 - (v / limit) * (h / 2 - pad);
+  const path = delta.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  $("chart").innerHTML =
+    `<line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="#bbb"/>` +
+    `<path d="${path}" fill="none" stroke="#c00" stroke-width="1.5"/>` +
+    `<text x="4" y="14" font-size="11">+${limit.toFixed(2)} с (медленнее)</text>` +
+    `<text x="4" y="${h - 4}" font-size="11">-${limit.toFixed(2)} с (быстрее)</text>`;
+}
+
+$("sessions").onchange = (e) => loadLaps(e.target.value);
+$("laps").onchange = (e) => loadLap(e.target.value);
+loadSessions();
+</script>

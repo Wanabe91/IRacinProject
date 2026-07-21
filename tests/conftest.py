@@ -1,0 +1,174 @@
+"""Общие фикстуры.
+
+Настоящие .ibt весят десятки мегабайт, в репозиторий их не положить, поэтому
+юнит-тесты работают с синтетическим файлом, собранным по той же двоичной
+раскладке. Побочная польза: сборщик проверяет парсер против независимо
+записанного формата, а не против самого себя.
+"""
+
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+_TYPE_CODES = {
+    np.dtype("bool"): 1,
+    np.dtype("int32"): 2,
+    np.dtype("float32"): 4,
+    np.dtype("float64"): 5,
+}
+_TYPE_SIZES = {1: 1, 2: 4, 4: 4, 5: 8}
+
+SAMPLE_SESSION_INFO = """---
+WeekendInfo:
+ TrackName: testtrack short
+ TrackDisplayName: Test Circuit
+ TrackConfigName: Short
+ TrackLength: 2.0000 km
+ TrackNumTurns: 3
+DriverInfo:
+ DriverCarIdx: 7
+ Drivers:
+ - CarIdx: 0
+   UserName: Other Driver
+   CarPath: wrongcar
+   CarScreenName: Wrong Car
+ - CarIdx: 7
+   UserName: Test: Driver "quoted"
+   CarPath: testcar
+   CarScreenName: Test Car GT3
+SessionInfo:
+ Sessions:
+ - SessionNum: 0
+   SessionType: Practice
+ - SessionNum: 1
+   SessionType: Race
+SplitTimeInfo:
+ Sectors:
+ - SectorNum: 0
+   SectorStartPct: 0.000000
+ - SectorNum: 1
+   SectorStartPct: 0.500000
+...
+"""
+
+
+def build_ibt(
+    path: Path,
+    channels: dict[str, np.ndarray],
+    tick_rate: int = 60,
+    session_info: str = SAMPLE_SESSION_INFO,
+) -> Path:
+    """Собрать .ibt из массивов каналов."""
+    names = list(channels)
+    count = len(channels[names[0]])
+
+    offsets: dict[str, int] = {}
+    cursor = 0
+    for name in names:
+        type_id = _TYPE_CODES[channels[name].dtype]
+        offsets[name] = cursor
+        cursor += _TYPE_SIZES[type_id]
+    buffer_length = cursor
+
+    var_header_offset = 144
+    si_offset = var_header_offset + len(names) * 144
+    payload = session_info.encode("latin-1")
+    data_offset = si_offset + len(payload)
+
+    header = bytearray(data_offset)
+    struct.pack_into(
+        "<12i", header, 0,
+        2, 0, tick_rate, 1, len(payload), si_offset,
+        len(names), var_header_offset, 1, buffer_length, 0, 0,
+    )
+    struct.pack_into("<4i", header, 48, count, data_offset, 0, 0)
+    struct.pack_into("<qddii", header, 112, 1700000000, 0.0, float(count / tick_rate), 1, count)
+
+    for index, name in enumerate(names):
+        base = var_header_offset + index * 144
+        type_id = _TYPE_CODES[channels[name].dtype]
+        struct.pack_into("<iii", header, base, type_id, offsets[name], 1)
+        header[base + 16: base + 16 + len(name)] = name.encode("latin-1")
+    header[si_offset: si_offset + len(payload)] = payload
+
+    body = bytearray(buffer_length * count)
+    for name in names:
+        values = channels[name]
+        item = values.dtype.itemsize
+        for i in range(count):
+            start = i * buffer_length + offsets[name]
+            body[start: start + item] = values[i].tobytes()
+
+    path.write_bytes(bytes(header) + bytes(body))
+    return path
+
+
+def synth_session(laps: int = 3, lap_seconds: float = 60.0, tick_rate: int = 60):
+    """Телеметрия из нескольких одинаковых кругов с тремя поворотами."""
+    per_lap = int(lap_seconds * tick_rate)
+    total = per_lap * laps
+
+    pct = np.tile(np.linspace(0.0, 1.0, per_lap, endpoint=False), laps).astype(np.float32)
+    lap = np.repeat(np.arange(laps, dtype=np.int32), per_lap)
+    session_time = (np.arange(total) / tick_rate).astype(np.float64)
+
+    # Три поворота: кривизна как сумма гауссиан по дистанции.
+    grid = np.linspace(0.0, 1.0, per_lap, endpoint=False)
+    shape = np.zeros(per_lap)
+    for centre, width, height in ((0.2, 0.02, 1.0), (0.5, 0.03, 0.7), (0.8, 0.015, 0.9)):
+        shape += height * np.exp(-0.5 * ((grid - centre) / width) ** 2)
+    shape_all = np.tile(shape, laps)
+
+    speed = (60.0 - 35.0 * shape_all).astype(np.float32)
+    yaw = (shape_all * 0.35).astype(np.float32)
+    lat = (shape_all * 12.0).astype(np.float32)
+    throttle = np.clip(1.0 - shape_all * 1.5, 0, 1).astype(np.float32)
+    brake = np.clip((np.roll(shape_all, -30) - shape_all) * 2.0, 0, 1).astype(np.float32)
+    steer = (shape_all * 0.6).astype(np.float32)
+
+    current = np.tile(np.arange(per_lap) / tick_rate, laps).astype(np.float32)
+    # LapLastLapTime отстаёт на круг: заполняется только со второго круга.
+    last = np.zeros(total, dtype=np.float32)
+    for index in range(1, laps):
+        last[index * per_lap:] = lap_seconds
+
+    return {
+        "SessionTime": session_time,
+        "Lap": lap,
+        "LapDistPct": pct,
+        "LapCurrentLapTime": current,
+        "LapLastLapTime": last,
+        "Speed": speed,
+        "Throttle": throttle,
+        "Brake": brake,
+        "Clutch": np.zeros(total, dtype=np.float32),
+        "Gear": np.full(total, 3, dtype=np.int32),
+        "RPM": np.full(total, 5000.0, dtype=np.float32),
+        "SteeringWheelAngle": steer,
+        "LatAccel": lat,
+        "LongAccel": np.zeros(total, dtype=np.float32),
+        "YawRate": yaw,
+        "FuelLevel": np.linspace(50.0, 40.0, total).astype(np.float32),
+        "BrakeABSactive": np.zeros(total, dtype=bool),
+        "OnPitRoad": np.zeros(total, dtype=bool),
+        "PlayerTrackSurface": np.full(total, 3, dtype=np.int32),
+        "PlayerCarMyIncidentCount": np.zeros(total, dtype=np.int32),
+        "SessionNum": np.zeros(total, dtype=np.int32),
+    }
+
+
+@pytest.fixture
+def synth_ibt(tmp_path: Path) -> Path:
+    return build_ibt(tmp_path / "synth.ibt", synth_session())
+
+
+TELEMETRY_DIR = Path.home() / "Documents" / "iRacing" / "telemetry"
+
+requires_real_telemetry = pytest.mark.skipif(
+    not TELEMETRY_DIR.exists() or not any(TELEMETRY_DIR.glob("*.ibt")),
+    reason="нет реальной телеметрии в Documents/iRacing/telemetry",
+)

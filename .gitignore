@@ -1,0 +1,8 @@
+# Производные данные: база знаний и трассировки кругов пересобираются
+# из .ibt командой `python -m iracing_coach.cli import`.
+data/
+.claude/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
