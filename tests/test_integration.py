@@ -57,9 +57,9 @@ def test_grid_start_is_not_counted_as_a_lap():
 def test_turn_counts_match_the_sim(imported):
     rows = imported.execute(
         "SELECT t.display_name, t.num_turns, COUNT(tu.id) AS detected"
-        " FROM tracks t JOIN turns tu ON tu.track_id = t.id GROUP BY t.id"
+        " FROM tracks t JOIN turns tu ON tu.track_id = t.id GROUP BY t.id, tu.car_id"
     ).fetchall()
-    assert rows, "не размечено ни одной трассы"
+    assert rows, "не размечено ни одной связки трасса+машина"
     for row in rows:
         assert row["detected"] == row["num_turns"], row["display_name"]
 
@@ -91,7 +91,8 @@ def test_segment_deltas_sum_to_the_lap_delta_on_real_data(imported):
         Turn(row["turn_no"], row["start_pct"], row["apex_pct"], row["end_pct"],
              row["direction"], row["radius_m"])
         for row in imported.execute(
-            "SELECT * FROM turns WHERE track_id = ? ORDER BY turn_no", (reference["track_id"],)
+            "SELECT * FROM turns WHERE track_id = ? AND car_id = ? ORDER BY turn_no",
+            (reference["track_id"], reference["car_id"]),
         )
     ]
     ref_trace = read_trace(reference["trace_path"])
@@ -143,6 +144,41 @@ def test_findings_stay_within_the_lap_time_budget(imported):
         assert claimed <= behind * 3.0, f"круг {row['id']}: заявлено {claimed:.2f} при {behind:.2f}"
         checked += 1
     assert checked > 0
+
+
+def test_ideal_lap_is_no_slower_than_the_best_real_lap(imported):
+    """Идеал собран из лучших участков, поэтому он не может быть медленнее любого
+    отдельного круга — иначе разрез участков потерял бы время."""
+    from iracing_coach.metrics import ideal_lap_time
+    from iracing_coach.traces import read_trace
+    from iracing_coach.turns import Turn
+
+    reference = imported.execute(
+        "SELECT r.track_id, r.car_id FROM refs r"
+    ).fetchone()
+    assert reference is not None
+
+    turns = [
+        Turn(row["turn_no"], row["start_pct"], row["apex_pct"], row["end_pct"],
+             row["direction"], row["radius_m"])
+        for row in imported.execute(
+            "SELECT * FROM turns WHERE track_id = ? AND car_id = ? ORDER BY turn_no",
+            (reference["track_id"], reference["car_id"]),
+        )
+    ]
+    laps = imported.execute(
+        "SELECT l.duration_s, l.trace_path FROM laps l JOIN sessions s ON s.id = l.session_id"
+        " WHERE s.track_id = ? AND s.car_id = ? AND l.is_clean = 1",
+        (reference["track_id"], reference["car_id"]),
+    ).fetchall()
+    assert len(laps) > 1
+
+    samples = [(read_trace(lap["trace_path"]), float(lap["duration_s"])) for lap in laps]
+    ideal, segments = ideal_lap_time(samples, turns)
+
+    best_real = min(lap["duration_s"] for lap in laps)
+    assert 0 < len(segments) <= len(turns)
+    assert ideal <= best_real + 1e-6
 
 
 def test_reference_lap_is_the_fastest_clean_one(imported):

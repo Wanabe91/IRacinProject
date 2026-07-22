@@ -17,6 +17,18 @@
 <div id="summary">—</div>
 <svg id="chart" width="1000" height="200" style="border:1px solid #999"></svg>
 
+<h2>Идеальный круг</h2>
+<div>
+  <label>Охват:
+    <select id="ideal-scope">
+      <option value="all">вся история трасса+машина</option>
+      <option value="session">эта сессия</option>
+    </select>
+  </label>
+</div>
+<div id="ideal-summary">—</div>
+<table id="ideal-segments" border="1" cellpadding="3"></table>
+
 <h2>Потери по поворотам</h2>
 <table id="turns" border="1" cellpadding="3"></table>
 
@@ -30,6 +42,8 @@
 const $ = (id) => document.getElementById(id);
 const get = (url) => fetch(url).then((r) => r.json());
 const fmt = (v, d = 3) => (v === null || v === undefined ? "—" : Number(v).toFixed(d));
+
+let currentLapId = null;
 
 async function loadSessions() {
   const sessions = await get("/api/sessions");
@@ -51,6 +65,8 @@ async function loadLaps(sessionId) {
 }
 
 async function loadLap(lapId) {
+  currentLapId = lapId;
+  loadIdeal();
   const [detail, comparison] = await Promise.all([
     get(`/api/laps/${lapId}`),
     get(`/api/compare?lap=${lapId}`).catch(() => null),
@@ -89,6 +105,35 @@ async function loadLap(lapId) {
   drawDelta(comparison.delta);
 }
 
+async function loadIdeal() {
+  if (currentLapId === null) return;
+  const scope = $("ideal-scope").value;
+  const ideal = await get(`/api/laps/${currentLapId}/ideal?scope=${scope}`).catch(() => null);
+
+  if (!ideal || ideal.detail) {
+    $("ideal-summary").textContent = "нет чистых кругов для идеала";
+    $("ideal-segments").innerHTML = "";
+    return;
+  }
+
+  // «Резерв» — сколько ещё лежит между лучшим реальным кругом и идеальным:
+  // время, которое пилот уже показывал, но раскидал по разным кругам.
+  $("ideal-summary").textContent =
+    `идеал ${fmt(ideal.ideal_time)} с из ${ideal.lap_count} чистых кругов` +
+    ` — лучший реальный ${fmt(ideal.best_real_duration)} с` +
+    ` — резерв ${fmt(ideal.gain_available)} с`;
+
+  $("ideal-segments").innerHTML =
+    "<tr><th>поворот</th><th>лучшее время, с</th><th>из круга</th></tr>" +
+    ideal.segments
+      .map(
+        (s) =>
+          `<tr><td>${s.turn_no ?? "—"}</td><td align="right">${fmt(s.duration_s)}</td>` +
+          `<td align="right">${s.source_lap_id}</td></tr>`
+      )
+      .join("");
+}
+
 function drawDelta(delta) {
   const w = 1000, h = 200, pad = 10;
   const limit = Math.max(0.1, ...delta.map(Math.abs));
@@ -104,5 +149,6 @@ function drawDelta(delta) {
 
 $("sessions").onchange = (e) => loadLaps(e.target.value);
 $("laps").onchange = (e) => loadLap(e.target.value);
+$("ideal-scope").onchange = loadIdeal;
 loadSessions();
 </script>

@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS lap_metrics (
 CREATE TABLE IF NOT EXISTS turns (
     id            INTEGER PRIMARY KEY,
     track_id      INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id        INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
     turn_no       INTEGER NOT NULL,
     start_pct     REAL NOT NULL,
     apex_pct      REAL NOT NULL,
@@ -76,7 +77,7 @@ CREATE TABLE IF NOT EXISTS turns (
     direction     TEXT NOT NULL DEFAULT '',
     radius_m      REAL NOT NULL DEFAULT 0,
     source        TEXT NOT NULL DEFAULT 'auto',
-    UNIQUE (track_id, turn_no)
+    UNIQUE (track_id, car_id, turn_no)
 );
 
 CREATE TABLE IF NOT EXISTS turn_metrics (
@@ -87,10 +88,11 @@ CREATE TABLE IF NOT EXISTS turn_metrics (
     PRIMARY KEY (lap_id, turn_id, key)
 ) WITHOUT ROWID;
 
+-- Заметка привязана к повороту, а поворот уже размечен на трасса+машина,
+-- поэтому машина известна через turn_id — отдельная колонка не нужна.
 CREATE TABLE IF NOT EXISTS turn_notes (
     id            INTEGER PRIMARY KEY,
     turn_id       INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
-    car_id        INTEGER REFERENCES cars(id),
     note          TEXT NOT NULL,
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );

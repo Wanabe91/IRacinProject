@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from ..grid import segment_duration, to_index
@@ -61,27 +63,61 @@ def _split_points(turns: list[Turn], points: int) -> list[int]:
     return marks or [0]
 
 
+def _turn_by_mark(turns: list[Turn], points: int) -> dict[int, int]:
+    """Индекс начала участка -> номер поворота, который его открывает.
+
+    Тот же разрез, что и в `per_turn_delta`, поэтому участок идеала соответствует
+    тому же повороту. Если два поворота сходятся в одну точку сетки, участок
+    достаётся младшему по номеру.
+    """
+    mapping: dict[int, int] = {}
+    for turn in sorted(turns, key=lambda t: t.number):
+        mapping.setdefault(to_index(turn.start_pct, points), turn.number)
+    return mapping
+
+
+@dataclass(frozen=True)
+class IdealSegment:
+    """Лучший участок идеального круга и круг, откуда он взят."""
+
+    start_idx: int
+    turn_no: int | None
+    duration_s: float
+    #: Позиция круга-источника в переданной выборке (не идентификатор в БД).
+    source: int
+
+
 def ideal_lap_time(
     laps: list[tuple[dict[str, np.ndarray], float]],
     turns: list[Turn],
-) -> tuple[float, dict[int, float]]:
+) -> tuple[float, list[IdealSegment]]:
     """Идеальный круг: сумма лучших участков за всю выборку.
 
-    Возвращает время идеального круга и лучшее время каждого участка,
-    ключ участка — индекс его начала на сетке.
+    Возвращает время идеального круга и список участков — по одному на отрезок
+    «вход в поворот → вход в следующий», с временем лучшего прохождения и
+    позицией круга-источника в переданном списке (чтобы показать, из какого
+    круга взят каждый участок).
     """
     if not laps:
-        return 0.0, {}
+        return 0.0, []
 
     points = laps[0][0]["dist_pct"].size
     marks = _split_points(turns, points)
+    turn_by_mark = _turn_by_mark(turns, points)
 
-    best: dict[int, float] = {}
+    segments: list[IdealSegment] = []
     for start, end in zip(marks, marks[1:] + marks[:1]):
-        for trace, lap_time in laps:
+        best_span: float | None = None
+        best_source = -1
+        for position, (trace, lap_time) in enumerate(laps):
             span = segment_duration(trace["t"], lap_time, start, end)
             if span <= 0:
                 continue
-            if start not in best or span < best[start]:
-                best[start] = span
-    return float(sum(best.values())), best
+            if best_span is None or span < best_span:
+                best_span = span
+                best_source = position
+        if best_span is None:
+            continue
+        segments.append(IdealSegment(start, turn_by_mark.get(start), best_span, best_source))
+
+    return float(sum(seg.duration_s for seg in segments)), segments

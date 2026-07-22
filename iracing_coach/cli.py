@@ -82,9 +82,11 @@ def cmd_stats(args: argparse.Namespace) -> int:
             f" {row['laps']:>7} {row['clean'] or 0:>7} {best:>10}"
         )
 
+    # Повороты размечены на трасса+машина, поэтому у трассы с двумя машинами
+    # строк вдвое больше; для сводки считаем различные номера поворотов.
     turns = conn.execute(
         "SELECT t.display_name AS track, t.num_turns AS declared,"
-        " COUNT(tu.id) AS detected FROM tracks t"
+        " COUNT(DISTINCT tu.turn_no) AS detected FROM tracks t"
         " LEFT JOIN turns tu ON tu.track_id = t.id GROUP BY t.id"
     ).fetchall()
     print()

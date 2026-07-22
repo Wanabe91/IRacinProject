@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from iracing_coach.grid import sample_intervals, segment_duration, segment_indices
-from iracing_coach.metrics import delta_curve, lap_metrics, per_turn_delta
+from iracing_coach.metrics import delta_curve, ideal_lap_time, lap_metrics, per_turn_delta
 from iracing_coach.metrics.lap import count_steering_reversals
 from iracing_coach.turns import Turn
 
@@ -74,6 +74,40 @@ def test_per_turn_delta_holds_with_turn_crossing_the_line():
 
 def test_delta_curve_is_pointwise_difference():
     assert np.allclose(delta_curve(_trace(101.0), _trace(100.0))[-1], 0.999, atol=0.01)
+
+
+def _timed_trace(marks: dict[int, float], lap_time: float) -> dict[str, np.ndarray]:
+    """Трассировка с заданным временем на входах в повороты.
+
+    `marks` — {индекс сетки: накопленное время}; между ними время линейно.
+    `ideal_lap_time` читает время только на этих индексах, поэтому такой
+    трассировки достаточно, чтобы задать длительность каждого участка.
+    """
+    grid = np.linspace(0.0, 1.0, POINTS, endpoint=False)
+    knots = sorted(marks)
+    t = np.interp(
+        np.arange(POINTS), knots + [POINTS], [marks[i] for i in knots] + [lap_time]
+    )
+    return {"dist_pct": grid.astype(np.float32), "t": t.astype(np.float32)}
+
+
+def test_ideal_lap_stitches_best_segments_across_laps():
+    """Идеал берёт лучший участок из любого круга — он не медленнее лучшего реального."""
+    # Участки: [0,250) [250,500) [500,750) [750,0). Круг A силён в 1-м и 3-м,
+    # круг B — во 2-м и 4-м; оба реально проезжают за 100 с.
+    lap_a = _timed_trace({0: 0.0, 250: 20.0, 500: 50.0, 750: 75.0}, 100.0)
+    lap_b = _timed_trace({0: 0.0, 250: 25.0, 500: 50.0, 750: 80.0}, 100.0)
+
+    ideal, segments = ideal_lap_time([(lap_a, 100.0), (lap_b, 100.0)], _turns())
+
+    assert ideal == pytest.approx(90.0, abs=1e-3)  # 20 + 25 + 25 + 20
+    assert [seg.turn_no for seg in segments] == [1, 2, 3, 4]
+    assert [seg.source for seg in segments] == [0, 1, 0, 1]
+    assert sum(seg.duration_s for seg in segments) == pytest.approx(ideal)
+
+
+def test_ideal_lap_of_empty_sample_is_zero():
+    assert ideal_lap_time([], _turns()) == (0.0, [])
 
 
 def test_coasting_counted_when_both_pedals_released():

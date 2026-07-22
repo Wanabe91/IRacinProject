@@ -14,9 +14,10 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from . import db
-from .metrics import per_turn_delta
+from .metrics import ideal_lap_time, per_turn_delta
 from .traces import read_trace
 from .turns import Turn
 
@@ -45,14 +46,15 @@ def _rows(query: str, params: tuple = ()) -> list[dict]:
         return [dict(row) for row in conn.execute(query, params).fetchall()]
 
 
-def _turns_of(conn: sqlite3.Connection, track_id: int) -> list[Turn]:
+def _turns_of(conn: sqlite3.Connection, track_id: int, car_id: int) -> list[Turn]:
     return [
         Turn(
             row["turn_no"], row["start_pct"], row["apex_pct"], row["end_pct"],
             row["direction"], row["radius_m"],
         )
         for row in conn.execute(
-            "SELECT * FROM turns WHERE track_id = ? ORDER BY turn_no", (track_id,)
+            "SELECT * FROM turns WHERE track_id = ? AND car_id = ? ORDER BY turn_no",
+            (track_id, car_id),
         )
     ]
 
@@ -140,9 +142,127 @@ def lap_trace(lap_id: int, channels: str = "Speed,Throttle,Brake,SteeringWheelAn
     }
 
 
-@app.get("/api/tracks/{track_id}/turns")
-def track_turns(track_id: int) -> list[dict]:
-    return _rows("SELECT * FROM turns WHERE track_id = ? ORDER BY turn_no", (track_id,))
+@app.get("/api/tracks/{track_id}/cars/{car_id}/turns")
+def track_turns(track_id: int, car_id: int) -> list[dict]:
+    """Разметка поворотов связки трасса+машина: у каждой машины она своя."""
+    return _rows(
+        "SELECT * FROM turns WHERE track_id = ? AND car_id = ? ORDER BY turn_no",
+        (track_id, car_id),
+    )
+
+
+class TurnEdit(BaseModel):
+    """Что можно поправить в повороте руками. Пустые поля не трогаем."""
+
+    start_pct: float | None = None
+    apex_pct: float | None = None
+    end_pct: float | None = None
+    direction: str | None = None
+
+
+@app.patch("/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}")
+def edit_turn(track_id: int, car_id: int, turn_no: int, edit: TurnEdit) -> dict:
+    """Ручная правка границ поворота.
+
+    Ставит `source='manual'` — после этого авторазметка (`ensure_turns`) поворот
+    не трогает. Метрики и подсказки правка не пересчитывает: она меняет опорную
+    ось, и обновлять findings на месте здесь неправильно — это делает отдельный
+    прогон `analyse` (CLI `iracing-coach analyse`).
+    """
+    fields = edit.model_dump(exclude_none=True)
+    if not fields:
+        raise HTTPException(422, "нет полей для изменения")
+    for key in ("start_pct", "apex_pct", "end_pct"):
+        if key in fields and not 0.0 <= fields[key] < 1.0:
+            raise HTTPException(422, f"{key} должно быть в [0, 1)")
+    if "direction" in fields and fields["direction"] not in ("L", "R"):
+        raise HTTPException(422, "direction должно быть 'L' или 'R'")
+
+    # Ключи берутся из полей модели, а не из запроса, поэтому подстановка их имён
+    # в SQL безопасна; значения по-прежнему параметризованы.
+    assignments = ", ".join(f"{key} = ?" for key in fields)
+    params = [*fields.values(), track_id, car_id, turn_no]
+    with _conn() as conn:
+        cursor = conn.execute(
+            f"UPDATE turns SET {assignments}, source = 'manual'"
+            " WHERE track_id = ? AND car_id = ? AND turn_no = ?",
+            params,
+        )
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(404, "поворот не найден")
+        row = conn.execute(
+            "SELECT * FROM turns WHERE track_id = ? AND car_id = ? AND turn_no = ?",
+            (track_id, car_id, turn_no),
+        ).fetchone()
+    return dict(row)
+
+
+def _turn_id(conn: sqlite3.Connection, track_id: int, car_id: int, turn_no: int) -> int:
+    """Внутренний id поворота по адресу трасса+машина+номер, или 404."""
+    row = conn.execute(
+        "SELECT id FROM turns WHERE track_id = ? AND car_id = ? AND turn_no = ?",
+        (track_id, car_id, turn_no),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "поворот не найден")
+    return int(row["id"])
+
+
+class TurnNote(BaseModel):
+    """Текст заметки к повороту."""
+
+    note: str
+
+
+_NOTES = "/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}/notes"
+
+
+@app.get(_NOTES)
+def list_turn_notes(track_id: int, car_id: int, turn_no: int) -> list[dict]:
+    """Заметки пилота по повороту, в порядке добавления."""
+    with _conn() as conn:
+        turn_id = _turn_id(conn, track_id, car_id, turn_no)
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT id, note, created_at FROM turn_notes WHERE turn_id = ?"
+                " ORDER BY created_at, id",
+                (turn_id,),
+            )
+        ]
+
+
+@app.post(_NOTES)
+def add_turn_note(track_id: int, car_id: int, turn_no: int, body: TurnNote) -> dict:
+    """Добавить заметку к повороту. На метрики и подсказки не влияет."""
+    note = body.note.strip()
+    if not note:
+        raise HTTPException(422, "заметка пустая")
+    with _conn() as conn:
+        turn_id = _turn_id(conn, track_id, car_id, turn_no)
+        cursor = conn.execute(
+            "INSERT INTO turn_notes (turn_id, note) VALUES (?, ?)", (turn_id, note)
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, note, created_at FROM turn_notes WHERE id = ?", (cursor.lastrowid,)
+        ).fetchone()
+    return dict(row)
+
+
+@app.delete(_NOTES + "/{note_id}")
+def delete_turn_note(track_id: int, car_id: int, turn_no: int, note_id: int) -> dict:
+    """Удалить одну заметку. Привязку к повороту проверяем, чтобы чужую не снести."""
+    with _conn() as conn:
+        turn_id = _turn_id(conn, track_id, car_id, turn_no)
+        cursor = conn.execute(
+            "DELETE FROM turn_notes WHERE id = ? AND turn_id = ?", (note_id, turn_id)
+        )
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(404, "заметка не найдена")
+    return {"deleted": note_id}
 
 
 @app.get("/api/compare")
@@ -172,7 +292,7 @@ def compare(lap: int, reference: int | None = None) -> dict:
         if ref is None:
             raise HTTPException(404, "эталонный круг не найден")
 
-        turns = _turns_of(conn, target["track_id"])
+        turns = _turns_of(conn, target["track_id"], target["car_id"])
 
     lap_trace_data = read_trace(target["trace_path"])
     ref_trace_data = read_trace(ref["trace_path"])
@@ -196,6 +316,76 @@ def compare(lap: int, reference: int | None = None) -> dict:
         "delta": curve.tolist(),
         "per_turn": [
             {"turn_no": number, "delta_s": value} for number, value in sorted(deltas.items())
+        ],
+    }
+
+
+@app.get("/api/laps/{lap_id}/ideal")
+def lap_ideal(lap_id: int, scope: str = "all") -> dict:
+    """Идеальный круг для трассы+машины этого круга.
+
+    Собирается из лучших участков чистых кругов (см. `ideal_lap_time`). Охват
+    задаётся параметром, чтобы UI мог переключать «вся история» / «эта сессия»,
+    ничего не пересохраняя:
+
+    * `scope=all`     — все чистые круги связки трасса+машина;
+    * `scope=session` — только чистые круги той же сессии.
+
+    Грязные круги в выборку не берём: срезка или вылет способны подарить участку
+    недостижимое время, и идеал перестанет быть ориентиром.
+    """
+    if scope not in ("all", "session"):
+        raise HTTPException(400, "scope должен быть all или session")
+
+    with _conn() as conn:
+        target = conn.execute(
+            "SELECT l.session_id, s.track_id, s.car_id FROM laps l"
+            " JOIN sessions s ON s.id = l.session_id WHERE l.id = ?",
+            (lap_id,),
+        ).fetchone()
+        if target is None:
+            raise HTTPException(404, "круг не найден")
+
+        query = (
+            "SELECT l.id, l.lap_time, l.duration_s, l.trace_path FROM laps l"
+            " JOIN sessions s ON s.id = l.session_id"
+            " WHERE s.track_id = ? AND s.car_id = ? AND l.is_clean = 1"
+        )
+        params: list[object] = [target["track_id"], target["car_id"]]
+        if scope == "session":
+            query += " AND l.session_id = ?"
+            params.append(target["session_id"])
+        rows = conn.execute(query + " ORDER BY l.id", params).fetchall()
+        turns = _turns_of(conn, target["track_id"], target["car_id"])
+
+    if not rows:
+        raise HTTPException(404, "нет чистых кругов для идеала")
+
+    samples = [(read_trace(row["trace_path"]), float(row["duration_s"])) for row in rows]
+    ideal_time, segments = ideal_lap_time(samples, turns)
+    points = samples[0][0]["dist_pct"].size
+
+    # Лучший реальный круг — по времени от линии до линии, чтобы сравнение с
+    # идеалом шло по одной оси. Разница «лучший реальный − идеальный» и есть
+    # достижимый резерв: время, которое пилот уже показывал, но в разных кругах.
+    best_position = min(range(len(rows)), key=lambda i: rows[i]["duration_s"])
+    best_duration = float(rows[best_position]["duration_s"])
+
+    return {
+        "scope": scope,
+        "lap_count": len(rows),
+        "ideal_time": ideal_time,
+        "best_real_duration": best_duration,
+        "best_real_lap_id": int(rows[best_position]["id"]),
+        "gain_available": best_duration - ideal_time,
+        "segments": [
+            {
+                "turn_no": seg.turn_no,
+                "start_pct": seg.start_idx / points,
+                "duration_s": seg.duration_s,
+                "source_lap_id": int(rows[seg.source]["id"]),
+            }
+            for seg in segments
         ],
     }
 

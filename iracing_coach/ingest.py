@@ -148,16 +148,18 @@ def _fastest_clean_lap(conn: sqlite3.Connection, track_id: int, car_id: int | No
     return conn.execute(query, params).fetchone()
 
 
-def ensure_turns(conn: sqlite3.Connection, track_id: int) -> list[Turn]:
-    """Разметить повороты трассы, если этого ещё не сделали.
+def ensure_turns(conn: sqlite3.Connection, track_id: int, car_id: int) -> list[Turn]:
+    """Разметить повороты связки трасса+машина, если этого ещё не сделали.
 
-    Ручную правку не трогаем: как только пилот поправил границы, автоматика
-    больше не имеет права их переписывать.
+    Повороты размечаются на машину, а не только на трассу: границы и точка
+    торможения зависят от машины, поэтому у каждой связки своя разметка по её
+    лучшему кругу. Ручную правку не трогаем: как только пилот поправил границы,
+    автоматика больше не имеет права их переписывать.
     """
     existing = conn.execute(
         "SELECT turn_no, start_pct, apex_pct, end_pct, direction, radius_m, source"
-        " FROM turns WHERE track_id = ? ORDER BY turn_no",
-        (track_id,),
+        " FROM turns WHERE track_id = ? AND car_id = ? ORDER BY turn_no",
+        (track_id, car_id),
     ).fetchall()
     if existing:
         return [
@@ -173,7 +175,7 @@ def ensure_turns(conn: sqlite3.Connection, track_id: int) -> list[Turn]:
         ]
 
     track = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
-    reference = _fastest_clean_lap(conn, track_id)
+    reference = _fastest_clean_lap(conn, track_id, car_id)
     if reference is None:
         return []
 
@@ -186,10 +188,10 @@ def ensure_turns(conn: sqlite3.Connection, track_id: int) -> list[Turn]:
         track_length_m=track["length_m"],
     )
     conn.executemany(
-        "INSERT OR REPLACE INTO turns (track_id, turn_no, start_pct, apex_pct, end_pct,"
-        " direction, radius_m, source) VALUES (?, ?, ?, ?, ?, ?, ?, 'auto')",
+        "INSERT OR REPLACE INTO turns (track_id, car_id, turn_no, start_pct, apex_pct, end_pct,"
+        " direction, radius_m, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'auto')",
         [
-            (track_id, t.number, t.start_pct, t.apex_pct, t.end_pct, t.direction, t.radius_m)
+            (track_id, car_id, t.number, t.start_pct, t.apex_pct, t.end_pct, t.direction, t.radius_m)
             for t in turns
         ],
     )
@@ -197,8 +199,10 @@ def ensure_turns(conn: sqlite3.Connection, track_id: int) -> list[Turn]:
     return turns
 
 
-def _turn_ids(conn: sqlite3.Connection, track_id: int) -> dict[int, int]:
-    rows = conn.execute("SELECT id, turn_no FROM turns WHERE track_id = ?", (track_id,))
+def _turn_ids(conn: sqlite3.Connection, track_id: int, car_id: int) -> dict[int, int]:
+    rows = conn.execute(
+        "SELECT id, turn_no FROM turns WHERE track_id = ? AND car_id = ?", (track_id, car_id)
+    )
     return {int(row["turn_no"]): int(row["id"]) for row in rows}
 
 
@@ -208,18 +212,22 @@ def analyse(conn: sqlite3.Connection) -> dict[str, int]:
 
     for track in conn.execute("SELECT * FROM tracks").fetchall():
         track_id = int(track["id"])
-        turns = ensure_turns(conn, track_id)
-        if not turns:
-            continue
-        stats["tracks"] += 1
-        turn_ids = _turn_ids(conn, track_id)
         length_m = float(track["length_m"])
+        track_counted = False
 
         cars = conn.execute(
             "SELECT DISTINCT car_id FROM sessions WHERE track_id = ?", (track_id,)
         ).fetchall()
         for car_row in cars:
             car_id = int(car_row["car_id"])
+            turns = ensure_turns(conn, track_id, car_id)
+            if not turns:
+                continue
+            turn_ids = _turn_ids(conn, track_id, car_id)
+            if not track_counted:
+                stats["tracks"] += 1
+                track_counted = True
+
             reference = _fastest_clean_lap(conn, track_id, car_id)
             if reference is None:
                 continue
