@@ -7,11 +7,16 @@
 Метрики хранятся в длинном формате (ключ-значение), а не колонками: набор
 метрик будет расти с каждой новой идеей, и миграция схемы на каждую из них
 быстро станет тормозом.
+
+Форма схемы версионируется через `PRAGMA user_version`; см. `SCHEMA_VERSION` и
+`MIGRATIONS` ниже. `SCHEMA` — это форма *текущей* версии и применяется только к
+пустому файлу; уже существующие базы доводятся до неё шагами миграций.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 SCHEMA = """
@@ -126,14 +131,270 @@ CREATE INDEX IF NOT EXISTS idx_turn_metrics_lap ON turn_metrics(lap_id);
 DEFAULT_DB_PATH = Path("data/iracing.db")
 
 
+# -- версии схемы -------------------------------------------------------------
+#
+# `CREATE TABLE IF NOT EXISTS` создаёт недостающие таблицы, но ничего не знает о
+# недостающих *колонках*: база, созданная до появления `turns.car_id`, молча
+# оставалась старой формы, и запрос к несуществующей колонке падал уже в API.
+# Поэтому форма схемы пронумерована, номер лежит в самом файле базы
+# (`PRAGMA user_version`), а расхождение — явная ошибка, а не пустой ответ.
+
+SCHEMA_VERSION = 2
+"""Форма схемы, которую ждёт этот код."""
+
+BASELINE_VERSION = 1
+"""Базы, созданные до появления счётчика: `user_version = 0`, форма — та, что
+была на коммите cfdc805 (повороты размечены на трассу, без машины)."""
+
+
+class SchemaError(RuntimeError):
+    """Схема на диске не та, с которой код умеет работать."""
+
+
+class SchemaVersionError(SchemaError):
+    """Версия базы неизвестна коду: новее ожидаемой или ещё не мигрирована."""
+
+
+class MigrationError(SchemaError):
+    """Шаг миграции не прошёл; его изменения откачены."""
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    """Версия схемы, записанная в файле базы. 0 — счётчика ещё нет."""
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _has_tables(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+        " AND name NOT LIKE 'sqlite_%' LIMIT 1"
+    ).fetchone()
+    return row is not None
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    # Имя таблицы не параметризуется, но приходит только из констант модуля.
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+# Форма таблиц на версии 2. Снимок скопирован намеренно, а не собран из
+# `SCHEMA`: миграция описывает переход между двумя *зафиксированными* формами, и
+# следующая правка `SCHEMA` не должна задним числом менять смысл этого шага.
+
+_TURNS_V2 = """
+CREATE TABLE turns__v2 (
+    id            INTEGER PRIMARY KEY,
+    track_id      INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id        INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    turn_no       INTEGER NOT NULL,
+    start_pct     REAL NOT NULL,
+    apex_pct      REAL NOT NULL,
+    end_pct       REAL NOT NULL,
+    direction     TEXT NOT NULL DEFAULT '',
+    radius_m      REAL NOT NULL DEFAULT 0,
+    source        TEXT NOT NULL DEFAULT 'auto',
+    UNIQUE (track_id, car_id, turn_no)
+)
+"""
+
+_TURN_NOTES_V2 = """
+CREATE TABLE turn_notes__v2 (
+    id            INTEGER PRIMARY KEY,
+    turn_id       INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    note          TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+)
+"""
+
+
+def _car_by_track(conn: sqlite3.Connection) -> dict[int, int]:
+    """Кому достанется разметка, сделанная до разделения по машинам.
+
+    Берём машину с наибольшим числом кругов на трассе: под неё границы почти
+    наверняка и правились. Второй машине `ingest.analyse` разметит повороты
+    заново — это дешевле, чем выбросить ручную правку пилота.
+    """
+    rows = conn.execute(
+        "SELECT s.track_id, s.car_id, COUNT(l.id) AS laps"
+        " FROM sessions s LEFT JOIN laps l ON l.session_id = s.id"
+        " GROUP BY s.track_id, s.car_id"
+        " ORDER BY s.track_id, laps DESC, s.car_id"
+    ).fetchall()
+    chosen: dict[int, int] = {}
+    for row in rows:
+        chosen.setdefault(int(row["track_id"]), int(row["car_id"]))
+    return chosen
+
+
+def _turns_to_car_scope(conn: sqlite3.Connection) -> None:
+    """v1 -> v2: разметка поворотов переезжает на связку трасса+машина.
+
+    Таблицы пересобираются целиком (`ALTER TABLE` не умеет добавить `NOT NULL
+    REFERENCES` и сменить UNIQUE), но `id` строк сохраняются — поэтому ссылки из
+    `turn_notes`, `turn_metrics` и `findings` остаются валидными.
+
+    Шаг рассчитан и на базу, которую уже починили руками: обе перестройки
+    смотрят на фактический набор колонок и на актуальной форме ничего не делают.
+    """
+    if "car_id" not in _columns(conn, "turns"):
+        rows = conn.execute("SELECT * FROM turns").fetchall()
+        cars = _car_by_track(conn)
+        unresolved = sorted({int(row["track_id"]) for row in rows} - cars.keys())
+        if unresolved:
+            raise MigrationError(
+                f"у трасс {unresolved} размечены повороты, но нет ни одной сессии —"
+                " машину не определить; разметка не тронута"
+            )
+        conn.execute(_TURNS_V2)
+        conn.executemany(
+            "INSERT INTO turns__v2 (id, track_id, car_id, turn_no, start_pct, apex_pct,"
+            " end_pct, direction, radius_m, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    row["id"],
+                    row["track_id"],
+                    cars[int(row["track_id"])],
+                    row["turn_no"],
+                    row["start_pct"],
+                    row["apex_pct"],
+                    row["end_pct"],
+                    row["direction"],
+                    row["radius_m"],
+                    row["source"],
+                )
+                for row in rows
+            ],
+        )
+        conn.execute("DROP TABLE turns")
+        conn.execute("ALTER TABLE turns__v2 RENAME TO turns")
+
+    # `turn_notes.car_id` стал избыточным: машина известна через turn_id.
+    if "car_id" in _columns(conn, "turn_notes"):
+        conn.execute(_TURN_NOTES_V2)
+        conn.execute(
+            "INSERT INTO turn_notes__v2 (id, turn_id, note, created_at)"
+            " SELECT id, turn_id, note, created_at FROM turn_notes"
+        )
+        conn.execute("DROP TABLE turn_notes")
+        conn.execute("ALTER TABLE turn_notes__v2 RENAME TO turn_notes")
+
+
+MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
+    (2, "разметка поворотов на связку трасса+машина", _turns_to_car_scope),
+)
+"""Шаги «до какой версии» -> «что сделать», по возрастанию версии.
+
+Новая колонка = новый шаг здесь и +1 к `SCHEMA_VERSION`; правки `SCHEMA` без
+шага не доедут до уже существующих баз.
+"""
+
+# После перестройки таблиц проверяем ссылки — и в самих пересобранных таблицах,
+# и в тех, что смотрят на `turns`.
+_FK_CHECKED = ("turns", "turn_notes", "turn_metrics", "findings")
+
+
+def migrate(conn: sqlite3.Connection) -> int:
+    """Довести схему до `SCHEMA_VERSION`, вернуть итоговую версию.
+
+    Вызывается только с путей записи (`connect(ensure_schema=True)`, то есть
+    CLI). Читающим потребителям нужен `check_version`: он ничего не пишет.
+    """
+    version = schema_version(conn)
+    if version > SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"схема базы версии {version} новее кода (ожидается {SCHEMA_VERSION});"
+            " обнови iracing-coach — миграции вниз не предусмотрены"
+        )
+
+    # BEGIN/COMMIT ниже — свои, а не неявные: перестройка таблицы требует
+    # выключенных внешних ключей, а `PRAGMA foreign_keys` внутри транзакции
+    # молча ничего не делает.
+    previous = conn.autocommit
+    conn.autocommit = True
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        if version == 0:
+            version = _initialise(conn)
+        for target, note, step in MIGRATIONS:
+            if target > version:
+                _apply(conn, target, note, step)
+                version = target
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.autocommit = previous
+    return version
+
+
+def _initialise(conn: sqlite3.Connection) -> int:
+    """Проставить версию базе, у которой её ещё нет.
+
+    Пустой файл — свежая база: `SCHEMA` создаёт сразу актуальную форму, и
+    мигрировать нечего. Файл с таблицами создан до появления счётчика, то есть
+    по определению базовой версии: недостающие таблицы досоздаём, а форму
+    имеющихся доведут шаги миграций.
+    """
+    version = BASELINE_VERSION if _has_tables(conn) else SCHEMA_VERSION
+    conn.executescript(SCHEMA)
+    conn.execute(f"PRAGMA user_version = {version:d}")
+    return version
+
+
+def _apply(
+    conn: sqlite3.Connection,
+    target: int,
+    note: str,
+    step: Callable[[sqlite3.Connection], None],
+) -> None:
+    """Один шаг миграции: либо целиком, либо никак."""
+    conn.execute("BEGIN")
+    try:
+        step(conn)
+        broken = [
+            tuple(row)
+            for table in _FK_CHECKED
+            for row in conn.execute(f"PRAGMA foreign_key_check({table})")
+        ]
+        if broken:
+            raise MigrationError(f"остались висячие ссылки: {broken[:5]}")
+        conn.execute(f"PRAGMA user_version = {target:d}")
+    except Exception as exc:
+        conn.execute("ROLLBACK")
+        raise MigrationError(f"миграция до версии {target} ({note}) не прошла: {exc}") from exc
+    conn.execute("COMMIT")
+
+
+def check_version(conn: sqlite3.Connection) -> None:
+    """Убедиться, что форма базы — ожидаемая. Ничего не пишет.
+
+    Только чтение (`PRAGMA user_version` и `sqlite_master`), поэтому годится для
+    читающих путей: блокировку записи не берёт и параллельному импорту не мешает.
+    Расхождение — ошибка, а не пустые данные: молчаливое «эталона нет» на месте
+    отвалившейся колонки уже однажды спрятало поломку на несколько дней.
+    """
+    version = schema_version(conn)
+    if version == SCHEMA_VERSION:
+        return
+    if version == 0 and not _has_tables(conn):
+        raise SchemaVersionError("база ещё не создана — запусти `iracing-coach import`")
+    if version > SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"схема базы версии {version} новее кода (ожидается {SCHEMA_VERSION})"
+            " — обнови iracing-coach"
+        )
+    raise SchemaVersionError(
+        f"схема базы устарела (версия {version}, нужна {SCHEMA_VERSION})"
+        " — запусти `iracing-coach analyse`, он применит миграции"
+    )
+
+
 def connect(
     path: str | Path = DEFAULT_DB_PATH, ensure_schema: bool = True
 ) -> sqlite3.Connection:
-    """Открыть базу, при необходимости создав файл и схему.
+    """Открыть базу, при необходимости создав файл и доведя схему до актуальной.
 
-    Читающим потребителям (HTTP-слой) схему создавать незачем: `executescript`
-    на каждый запрос берёт блокировку записи и мешает импорту работать
-    параллельно.
+    Читающим потребителям (HTTP-слой) схему трогать незачем: создание и миграции
+    берут блокировку записи и мешают импорту работать параллельно. Им нужен
+    `check_version` — он только читает.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,7 +402,7 @@ def connect(
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if ensure_schema:
-        conn.executescript(SCHEMA)
+        migrate(conn)
     return conn
 
 
