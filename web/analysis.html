@@ -196,6 +196,18 @@
     color: var(--bad);
   }
 
+  /* Поломка, а не отсутствие данных: её видно поверх всего и без прокрутки. */
+  .error-banner {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--bad);
+    background: rgba(255, 107, 107, .12);
+    color: var(--bad);
+    font-family: var(--body);
+    font-size: 14px;
+  }
+
   /* ---------- панели ---------- */
 
   .row { display: grid; gap: 14px; }
@@ -430,6 +442,8 @@
 
 <div id="app" v-cloak>
 
+  <div class="error-banner" v-if="error">{{ error }}</div>
+
   <div class="topbar">
     <div class="topbar-left">
       <a class="back" href="/">&larr; iRacing Coach</a>
@@ -642,11 +656,30 @@
 <script>
 const { createApp, ref, computed, watch, onMounted } = Vue;
 
-/** Ответ или null — 404 и 500 одинаково означают «показывать нечего». */
+class ApiError extends Error {
+  constructor(status, detail) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+// Проверять response.ok обязательно: у ошибки FastAPI тело — тоже JSON
+// ({"detail": …}), и без проверки оно уезжает дальше как данные. Именно так
+// расхождение схемы базы однажды доехало до экрана в виде «нет эталона».
 async function get(url) {
   const response = await fetch(url);
-  return response.ok ? response.json() : null;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status, body?.detail ?? response.statusText);
+  return body;
 }
+
+// 404 — данных законно нет (нет эталона, нет чистых кругов для идеала). Всё
+// остальное — поломка, и показывать её как пустоту нельзя.
+const optional = (request) =>
+  request.catch((error) => {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  });
 
 createApp({
   setup() {
@@ -661,6 +694,19 @@ createApp({
     const ideal = ref(null);
     const trace = ref(null);
     const refTrace = ref(null);
+
+    // Загрузчики ниже ошибки поштучно не ловят: любая непойманная — поломка, и
+    // место ей одно, в баннере наверху. Молча гасить их нельзя — так пустой
+    // экран выдаёт себя за «данных нет».
+    const error = ref(null);
+    window.addEventListener("unhandledrejection", (e) => {
+      const reason = e.reason;
+      error.value =
+        reason instanceof ApiError
+          ? `ошибка ${reason.status}: ${reason.message}`
+          : String(reason?.message ?? reason);
+      e.preventDefault();
+    });
 
     // Гонка ответов: при быстром переключении кругов ответ по старому кругу
     // может прийти позже нового. Считаем актуальным только последний запрос.
@@ -699,11 +745,12 @@ createApp({
     watch(lapId, async (id) => {
       const seq = ++lapSeq;
       detail.value = comparison.value = trace.value = refTrace.value = null;
+      error.value = null;
       if (id == null) return;
 
       const [d, c, t] = await Promise.all([
         get(`/api/laps/${id}`),
-        get(`/api/compare?lap=${id}`),
+        optional(get(`/api/compare?lap=${id}`)),
         get(`/api/laps/${id}/trace?channels=Speed,Throttle,Brake`),
       ]);
       if (seq !== lapSeq) return;
@@ -721,7 +768,7 @@ createApp({
       const seq = ++idealSeq;
       ideal.value = null;
       if (id == null) return;
-      const result = await get(`/api/laps/${id}/ideal?scope=${scope}`);
+      const result = await optional(get(`/api/laps/${id}/ideal?scope=${scope}`));
       if (seq === idealSeq) ideal.value = result;
     });
 
@@ -885,6 +932,7 @@ createApp({
     );
 
     return {
+      error,
       sessions, sessionId, laps, lapId, idealScope,
       session, lap, findings, metrics, metricCount,
       refLabel, losing, losingClass, lineToLine,
