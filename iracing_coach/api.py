@@ -392,7 +392,14 @@ def lap_ideal(lap_id: int, scope: str = "all") -> dict:
 
 @app.get("/")
 def index() -> FileResponse:
+    """Точка входа: выбор между разбором сессий и живой телеметрией."""
     return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/analysis")
+def analysis() -> FileResponse:
+    """Дашборд разбора кругов. Данные тянет теми же /api/* ручками."""
+    return FileResponse(WEB_DIR / "analysis.html")
 
 
 if WEB_DIR.exists():

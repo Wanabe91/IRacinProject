@@ -1,154 +1,900 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
-<title>iRacing Coach</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run Analysis — iRacing Coach</title>
 <!--
-  Этап 1a: намеренно голая вёрстка. Задача этой страницы одна — глазами
-  проверить, что цифры сходятся. Дизайн-система и настоящий дашборд приходят
-  на этапе 1b, поверх этого же API.
+  Разбор прошлых сессий по макету Claude Design (Run Analysis.dc.html).
+  Все числа приходят из /api/*; ничего синтетического на странице нет.
+
+  Vue 3 берётся локальной сборкой из web/vendor — ни npm, ни шага сборки:
+  `uv sync` остаётся единственной установкой проекта. Шаблон живёт прямо в
+  разметке, поэтому нужна полная сборка с компилятором, а не runtime-only.
+
+  Два отличия от макета, оба вынужденные:
+
+  * «2D Map» и «3D Render» показывают заглушку. Позиционного канала в трейсе
+    нет, а восстановить план трассы интегрированием курса не выходит: и YawRate,
+    и LatAccel дают за круг ~0.00 оборота вместо ±1.00 (при том что между собой
+    коррелируют на 0.99, т.е. кривизну ловят верно). Рисовать карту из этого
+    значило бы выдумывать геометрию.
+  * «Sectors» заменены на повороты: секторов в модели нет, а поворот — родная
+    единица этого анализатора (см. metrics/delta.py).
+
+  Нижний ряд — идеальный круг и метрики — в макете отсутствует. Он оставлен,
+  чтобы не потерять то, что уже умела прошлая версия страницы.
 -->
-<h1>iRacing Coach</h1>
+<link rel="stylesheet" href="/static/fonts.css">
+<style>
+  :root {
+    --bg: #0a0a0a;
+    --ink: #f2f2f2;
+    --ink-2: #e8e8e8;
+    --ink-3: #b8b8b8;
+    --muted: #8a8a8a;
+    --good: #8fd89a;
+    --bad: #ff6b6b;
+    --accent: #ff2d2d;
+    --display: 'Rajdhani', 'Segoe UI Semibold', sans-serif;
+    --body: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+    --panel: linear-gradient(135deg, rgba(255,255,255,.04), rgba(255,255,255,.015));
+    --panel-strong: linear-gradient(135deg, rgba(255,255,255,.055), rgba(255,255,255,.02));
+    --edge: rgba(255,255,255,.09);
+  }
 
-<div>
-  <label>Сессия: <select id="sessions"></select></label>
-  <label>Круг: <select id="laps"></select></label>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    width: 100%;
+    min-height: 100vh;
+    background: var(--bg);
+    font-family: var(--body);
+    color: var(--ink-2);
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px;
+  }
+
+  /* Пока Vue не смонтировался, сырой шаблон показывать нельзя. */
+  [v-cloak] { display: none; }
+
+  a { color: #c9c9c9; text-decoration: none; }
+  a:hover { color: #eaeaea; }
+
+  /* ---------- верхняя панель ---------- */
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding: 14px 20px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255,255,255,.05), rgba(255,255,255,.02));
+    border: 1px solid var(--edge);
+  }
+
+  .topbar-left { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; min-width: 0; }
+
+  .back {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 2px;
+    color: #9c9c9c;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .page-label {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 3px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .stats { display: flex; align-items: center; gap: 30px; flex-wrap: wrap; }
+  .stat { text-align: center; }
+
+  .stat-label {
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .stat-value {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 16px;
+    white-space: nowrap;
+  }
+
+  .stat-value.big { font-weight: 700; font-size: 18px; }
+  .stat-value.good { color: var(--good); }
+  .stat-value.bad { color: var(--bad); }
+
+  /* Официальное время круга и время от линии до линии расходятся на первом
+     круге гонки — там в официальное входит старт с решётки. Дельта считается
+     по линии до линии, поэтому в таких случаях показываем и её. */
+  .stat-sub { font-size: 10px; color: var(--muted); margin-top: 1px; white-space: nowrap; }
+
+  select {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--ink-2);
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 8px;
+    padding: 6px 10px;
+    cursor: pointer;
+    max-width: 100%;
+  }
+
+  select:focus-visible { outline: 2px solid rgba(255,255,255,.5); outline-offset: 2px; }
+  option { background: #141414; color: var(--ink-2); }
+
+  /* Названия трасс длинные, поэтому селектору дана своя ширина — но зажатая
+     контейнером, иначе на узком экране он распирает страницу. */
+  #sessions { width: 380px; max-width: 100%; }
+
+  /* ---------- выбор круга ---------- */
+
+  .laps {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .laps-label {
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+
+  .lap-tab {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 14px;
+    padding: 6px 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    background: rgba(255,255,255,.03);
+    border: 1px solid rgba(255,255,255,.1);
+    color: var(--ink-3);
+    transition: border-color .15s ease, color .15s ease;
+  }
+
+  .lap-tab:hover { border-color: rgba(255,255,255,.3); color: var(--ink); }
+
+  .lap-tab[aria-pressed="true"] {
+    background: rgba(255,45,45,.14);
+    border-color: rgba(255,45,45,.4);
+    color: #ff7a7a;
+  }
+
+  /* Грязный круг в эталон не идёт — помечаем, чтобы выбор был осознанным. */
+  .lap-tab.dirty::after {
+    content: "•";
+    margin-left: 6px;
+    color: var(--bad);
+  }
+
+  /* ---------- панели ---------- */
+
+  .row { display: grid; gap: 14px; }
+  .row-2 { grid-template-columns: 1fr 1fr; }
+  .row-wide { grid-template-columns: 1.3fr 1fr; }
+
+  .panel {
+    border-radius: 14px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    padding: 16px;
+    min-width: 0;
+  }
+
+  .panel.accent { background: var(--panel-strong); border-color: rgba(255,255,255,.12); }
+
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+
+  .panel-title {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 3px;
+    color: #a8a8a8;
+    text-transform: uppercase;
+  }
+
+  .panel-title.lit { color: #cfcfcf; }
+  .panel-note { font-size: 11px; color: var(--muted); }
+
+  .title-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(255,45,45,.7);
+    flex: none;
+  }
+
+  .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .ramp { width: 70px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #555, #f2f2f2); }
+
+  /* Заглушка вместо карты: честнее пустой панели с причиной. */
+  .empty {
+    width: 100%;
+    aspect-ratio: 420 / 240;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-align: center;
+    padding: 16px;
+    border-radius: 10px;
+    background: radial-gradient(120% 120% at 50% 30%, rgba(255,255,255,.04), transparent);
+    border: 1px dashed rgba(255,255,255,.12);
+  }
+
+  .empty-head {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 14px;
+    letter-spacing: 1px;
+    color: #9c9c9c;
+  }
+
+  .empty-note { font-size: 12px; color: #6f6f6f; max-width: 34ch; line-height: 1.4; }
+
+  /* ---------- телеметрия ---------- */
+
+  .traces { display: flex; flex-direction: column; gap: 16px; }
+
+  .trace-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .trace-head .lead { color: var(--ink); }
+  .key { display: flex; align-items: center; gap: 5px; }
+  .key-line { width: 14px; height: 2px; background: var(--ink); display: inline-block; }
+  .key-dash { width: 14px; height: 0; border-top: 2px dashed var(--good); display: inline-block; }
+  .key-swatch { width: 12px; height: 8px; display: inline-block; border-radius: 2px; }
+
+  .chart { width: 100%; display: block; }
+
+  /* ---------- подсказки ---------- */
+
+  .suggestions { display: flex; flex-direction: column; gap: 8px; }
+
+  .suggestion {
+    display: grid;
+    grid-template-columns: 44px 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 11px 13px;
+    border-radius: 10px;
+    background: rgba(255,255,255,.025);
+    border: 1px solid rgba(255,255,255,.06);
+  }
+
+  .suggestion-turn {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+    color: #cfcfcf;
+    text-align: center;
+  }
+
+  .suggestion-advice { font-size: 14px; color: var(--ink-2); line-height: 1.3; }
+  .suggestion-detail { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .suggestion-loss {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 17px;
+    color: var(--bad);
+    white-space: nowrap;
+  }
+
+  /* ---------- повороты ---------- */
+
+  .turn-head,
+  .turn-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 8px 12px;
+    align-items: center;
+  }
+
+  .turn-head {
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    text-transform: uppercase;
+    padding: 0 8px 8px;
+  }
+
+  .turn-rows { display: flex; flex-direction: column; gap: 4px; }
+
+  .turn-row {
+    padding: 9px 8px;
+    border-radius: 8px;
+    background: rgba(255,255,255,.02);
+  }
+
+  .turn-name { font-size: 14px; color: #d0d0d0; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .turn-best { font-size: 14px; color: #9c9c9c; }
+
+  .turn-delta {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+  }
+
+  .tiles { display: flex; gap: 12px; margin-top: 14px; }
+
+  .tile {
+    flex: 1;
+    text-align: center;
+    padding: 12px;
+    border-radius: 10px;
+    background: rgba(255,255,255,.025);
+    border: 1px solid rgba(255,255,255,.06);
+  }
+
+  .tile-value {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 24px;
+    color: var(--ink);
+  }
+
+  .tile-value.good { color: var(--good); }
+
+  .tile-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  /* ---------- идеальный круг и метрики ---------- */
+
+  .seg-head,
+  .seg-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 8px 12px;
+    align-items: center;
+  }
+
+  .seg-head {
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    text-transform: uppercase;
+    padding: 0 8px 8px;
+  }
+
+  .seg-rows { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+  .seg-row { padding: 8px; border-radius: 8px; background: rgba(255,255,255,.02); font-size: 14px; }
+  .seg-source { font-size: 12px; color: var(--muted); }
+
+  .metrics { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; max-height: 300px; overflow-y: auto; }
+  .metric-key { font-size: 13px; color: #b0b0b0; }
+  .metric-val { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+
+  .placeholder { font-size: 13px; color: var(--muted); padding: 8px 0; }
+
+  @media (max-width: 900px) {
+    .row-2, .row-wide { grid-template-columns: 1fr; }
+    .stats { gap: 18px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="app" v-cloak>
+
+  <div class="topbar">
+    <div class="topbar-left">
+      <a class="back" href="/">&larr; iRacing Coach</a>
+      <div class="page-label">Run Analysis</div>
+      <select id="sessions" v-model="sessionId" aria-label="Session">
+        <option v-for="s in sessions" :key="s.id" :value="s.id">
+          {{ s.track }} — {{ s.car }} — {{ s.session_type }} ({{ s.laps }})
+        </option>
+      </select>
+    </div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Circuit</div>
+        <div class="stat-value">{{ session ? session.track : '—' }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Car</div>
+        <div class="stat-value">{{ session ? session.car : '—' }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Lap Time</div>
+        <div class="stat-value big">{{ fmtTime(lap && lap.lap_time) }}</div>
+        <div class="stat-sub">{{ lineToLine }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Session Best</div>
+        <div class="stat-value big good">{{ fmtTime(session && session.best) }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Losing</div>
+        <div class="stat-value big" :class="losingClass">{{ losing }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="laps">
+    <span class="laps-label">Lap</span>
+    <button
+      v-for="l in laps"
+      :key="l.id"
+      type="button"
+      class="lap-tab"
+      :class="{ dirty: !l.is_clean }"
+      :aria-pressed="String(l.id === lapId)"
+      :title="l.is_clean ? 'Clean · ' + fmtTime(l.lap_time) : 'Dirty' + (l.incidents ? ' · +' + l.incidents + 'x' : '')"
+      @click="lapId = l.id"
+    >{{ l.lap_no }}</button>
+  </div>
+
+  <!-- Ряд 1: обе панели макета держим, но честно пустыми — позиции в данных нет. -->
+  <div class="row row-2">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">2D Map · Racing Line</div>
+        <div class="legend"><span>Slow</span><span class="ramp"></span><span>Fast</span></div>
+      </div>
+      <div class="empty">
+        <div class="empty-head">Position telemetry required</div>
+        <div class="empty-note">
+          The stored traces carry speed and inputs but no car position.
+          Heading can't be integrated back either — YawRate and LatAccel both
+          accumulate ~0.00 turns per lap instead of ±1.00, so any outline drawn
+          here would be invented rather than measured.
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">3D Render · Lap Replay</div>
+        <div class="panel-note">Drag to orbit</div>
+      </div>
+      <div class="empty">
+        <div class="empty-head">Position telemetry required</div>
+        <div class="empty-note">
+          Needs track geometry and elevation; neither is among the channels this
+          project imports from <code>.ibt</code>.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ряд 2: скорость, педали и дельта — всё из /api/laps/{id}/trace и /api/compare. -->
+  <div class="panel">
+    <div class="panel-title" style="margin-bottom:12px">Car Telemetry · Lap Distance</div>
+    <div class="traces">
+      <div>
+        <div class="trace-head">
+          <span class="lead">Speed (km/h)</span>
+          <span class="key"><span class="key-line"></span>This lap</span>
+          <span class="key"><span class="key-dash"></span>{{ refLabel }}</span>
+        </div>
+        <svg class="chart" viewBox="0 0 1000 150" height="150" preserveAspectRatio="none">
+          <line v-for="g in [0.25, 0.5, 0.75]" :key="g"
+                x1="0" :y1="150 * g" x2="1000" :y2="150 * g"
+                stroke="rgba(255,255,255,.05)" stroke-width="1"/>
+          <path v-if="speedRefPath" :d="speedRefPath" fill="none" stroke="#8fd89a"
+                stroke-width="1.5" stroke-dasharray="5 5" opacity=".8" vector-effect="non-scaling-stroke"/>
+          <path v-if="speedPath" :d="speedPath" fill="none" stroke="#f2f2f2"
+                stroke-width="2" vector-effect="non-scaling-stroke"/>
+        </svg>
+      </div>
+      <div>
+        <div class="trace-head">
+          <span class="key"><span class="key-swatch" style="background:#8fd89a"></span>Throttle</span>
+          <span class="key"><span class="key-swatch" style="background:#ff6b6b"></span>Brake</span>
+        </div>
+        <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
+          <path v-if="throttlePath" :d="throttlePath" fill="rgba(143,216,154,.22)"
+                stroke="#8fd89a" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+          <path v-if="brakePath" :d="brakePath" fill="rgba(255,107,107,.22)"
+                stroke="#ff6b6b" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+        </svg>
+      </div>
+      <div>
+        <div class="trace-head">
+          <span class="lead">Delta to reference (s)</span>
+          <span>{{ deltaScale }}</span>
+        </div>
+        <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
+          <line v-if="deltaPath" x1="0" y1="55" x2="1000" y2="55" stroke="rgba(255,255,255,.18)" stroke-width="1"/>
+          <path v-if="deltaPath" :d="deltaPath" fill="none" stroke="#ff6b6b"
+                stroke-width="1.8" vector-effect="non-scaling-stroke"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ряд 3: подсказки коуча и разложение отставания по поворотам. -->
+  <div class="row row-wide">
+    <div class="panel accent">
+      <div class="panel-head" style="justify-content:flex-start;gap:8px;margin-bottom:14px">
+        <span class="title-dot"></span>
+        <div class="panel-title lit">Time Suggestions</div>
+      </div>
+      <div class="suggestions">
+        <div v-if="!findings.length" class="placeholder">
+          No findings — this is the reference lap, or losses are below threshold.
+        </div>
+        <div v-for="(f, i) in findings" :key="i" class="suggestion">
+          <span class="suggestion-turn">{{ f.turn_no == null ? '—' : 'T' + f.turn_no }}</span>
+          <div>
+            <div class="suggestion-advice">{{ f.message }}</div>
+            <div class="suggestion-detail">{{ f.rule_key }} · {{ f.severity }}</div>
+          </div>
+          <span class="suggestion-loss">{{ fmtDelta(f.time_loss_s) }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title" style="margin-bottom:12px">Turns &amp; Consistency</div>
+      <div class="turn-head">
+        <span>Turn</span><span class="num">Best</span><span class="num">Delta</span>
+      </div>
+      <div class="turn-rows">
+        <div v-if="!turnRows.length" class="placeholder">{{ turnsPlaceholder }}</div>
+        <div v-for="t in turnRows" :key="t.turn_no" class="turn-row">
+          <span class="turn-name">Turn {{ t.turn_no }}</span>
+          <span class="turn-best num">{{ t.best == null ? '—' : fmtNum(t.best) }}</span>
+          <span class="turn-delta num" :style="{ color: t.delta_s > 0 ? 'var(--bad)' : 'var(--good)' }">
+            {{ fmtDelta(t.delta_s) }}
+          </span>
+        </div>
+      </div>
+      <div class="tiles">
+        <div class="tile"><div class="tile-value">{{ consistency }}</div><div class="tile-label">Consistency</div></div>
+        <div class="tile"><div class="tile-value">{{ topSpeed }}</div><div class="tile-label">Top km/h</div></div>
+        <div class="tile"><div class="tile-value good">{{ idealGain }}</div><div class="tile-label">Ideal gain</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ряд 4: сверх макета — то, что уже умела прошлая версия страницы. -->
+  <div class="row row-wide">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Ideal Lap</div>
+        <select v-model="idealScope" aria-label="Ideal lap scope">
+          <option value="all">All history · track + car</option>
+          <option value="session">This session</option>
+        </select>
+      </div>
+      <div class="panel-note" style="margin-bottom:12px">{{ idealSummary }}</div>
+      <div class="seg-head"><span>Turn</span><span class="num">Best</span><span class="num">From lap</span></div>
+      <div class="seg-rows">
+        <div v-for="(s, i) in idealSegments" :key="i" class="seg-row">
+          <span>{{ s.turn_no == null ? '—' : 'Turn ' + s.turn_no }}</span>
+          <span class="num">{{ fmtNum(s.duration_s) }}</span>
+          <span class="seg-source num">#{{ s.source_lap_id }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title" style="margin-bottom:12px">Lap Metrics</div>
+      <div class="metrics">
+        <template v-for="(value, key) in metrics" :key="key">
+          <span class="metric-key">{{ key }}</span>
+          <span class="metric-val">{{ fmtNum(value, 4) }}</span>
+        </template>
+      </div>
+      <div v-if="!metricCount" class="placeholder">No metrics stored for this lap.</div>
+    </div>
+  </div>
+
 </div>
 
-<h2>Дельта к эталону</h2>
-<div id="summary">—</div>
-<svg id="chart" width="1000" height="200" style="border:1px solid #999"></svg>
-
-<h2>Идеальный круг</h2>
-<div>
-  <label>Охват:
-    <select id="ideal-scope">
-      <option value="all">вся история трасса+машина</option>
-      <option value="session">эта сессия</option>
-    </select>
-  </label>
-</div>
-<div id="ideal-summary">—</div>
-<table id="ideal-segments" border="1" cellpadding="3"></table>
-
-<h2>Потери по поворотам</h2>
-<table id="turns" border="1" cellpadding="3"></table>
-
-<h2>Подсказки</h2>
-<ol id="findings"></ol>
-
-<h2>Метрики круга</h2>
-<table id="metrics" border="1" cellpadding="3"></table>
-
+<script src="/static/vendor/vue.global.prod.js"></script>
 <script>
-const $ = (id) => document.getElementById(id);
-const get = (url) => fetch(url).then((r) => r.json());
-const fmt = (v, d = 3) => (v === null || v === undefined ? "—" : Number(v).toFixed(d));
+const { createApp, ref, computed, watch, onMounted } = Vue;
 
-let currentLapId = null;
-
-async function loadSessions() {
-  const sessions = await get("/api/sessions");
-  $("sessions").innerHTML = sessions
-    .map((s) => `<option value="${s.id}">${s.track} — ${s.car} — ${s.session_type} (${s.laps} кр.)</option>`)
-    .join("");
-  if (sessions.length) loadLaps(sessions[0].id);
+/** Ответ или null — 404 и 500 одинаково означают «показывать нечего». */
+async function get(url) {
+  const response = await fetch(url);
+  return response.ok ? response.json() : null;
 }
 
-async function loadLaps(sessionId) {
-  const laps = await get(`/api/sessions/${sessionId}/laps`);
-  $("laps").innerHTML = laps
-    .map((l) => {
-      const mark = l.is_clean ? "чистый" : `грязный${l.incidents ? ` +${l.incidents}x` : ""}`;
-      return `<option value="${l.id}">круг ${l.lap_no} — ${fmt(l.lap_time)} с — ${mark}</option>`;
-    })
-    .join("");
-  if (laps.length) loadLap(laps[0].id);
-}
+createApp({
+  setup() {
+    const sessions = ref([]);
+    const sessionId = ref(null);
+    const laps = ref([]);
+    const lapId = ref(null);
+    const idealScope = ref("all");
 
-async function loadLap(lapId) {
-  currentLapId = lapId;
-  loadIdeal();
-  const [detail, comparison] = await Promise.all([
-    get(`/api/laps/${lapId}`),
-    get(`/api/compare?lap=${lapId}`).catch(() => null),
-  ]);
+    const detail = ref(null);
+    const comparison = ref(null);
+    const ideal = ref(null);
+    const trace = ref(null);
+    const refTrace = ref(null);
 
-  $("metrics").innerHTML = Object.entries(detail.metrics)
-    .map(([k, v]) => `<tr><td>${k}</td><td align="right">${fmt(v, 4)}</td></tr>`)
-    .join("");
+    // Гонка ответов: при быстром переключении кругов ответ по старому кругу
+    // может прийти позже нового. Считаем актуальным только последний запрос.
+    let lapSeq = 0;
+    let idealSeq = 0;
 
-  $("findings").innerHTML = detail.findings.length
-    ? detail.findings
-        .map((f) => `<li><b>${fmt(f.time_loss_s)} с</b> [${f.severity}] ${f.message}</li>`)
-        .join("")
-    : "<li>подсказок нет — это эталонный круг либо потери ниже порога</li>";
+    // ---------- форматирование ----------
 
-  if (!comparison) {
-    $("summary").textContent = "эталон не выбран";
-    return;
-  }
+    /** Секунды в «1:32.114». Меньше минуты — без ведущего нуля минут. */
+    function fmtTime(sec) {
+      if (sec == null || !isFinite(sec)) return "—";
+      const m = Math.floor(sec / 60);
+      const s = sec - m * 60;
+      return m > 0 ? `${m}:${s.toFixed(3).padStart(6, "0")}` : s.toFixed(3);
+    }
 
-  // Дельта считается от линии до линии. На первом круге гонки официальное время
-  // включает старт с решётки, и вычитание показанных времён не сойдётся с
-  // отставанием — в таком случае показываем обе величины явно.
-  const shifted = Math.abs(comparison.lap_duration - comparison.lap_time) > 0.1;
-  $("summary").textContent =
-    `круг ${fmt(comparison.lap_duration)} с против эталона ${fmt(comparison.reference_duration)} с` +
-    ` — отставание ${fmt(comparison.total_delta)} с` +
-    (shifted ? ` (официальное время круга ${fmt(comparison.lap_time)} с — включает старт)` : "");
+    const fmtDelta = (d) =>
+      d == null || !isFinite(d) ? "—" : `${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(3)}s`;
 
-  $("turns").innerHTML =
-    "<tr><th>поворот</th><th>дельта, с</th></tr>" +
-    comparison.per_turn
-      .map((t) => `<tr><td>${t.turn_no}</td><td align="right">${fmt(t.delta_s)}</td></tr>`)
-      .join("");
+    const fmtNum = (v, digits = 3) =>
+      v == null || !isFinite(v) ? "—" : Number(v).toFixed(digits);
 
-  drawDelta(comparison.delta);
-}
+    // ---------- загрузка ----------
 
-async function loadIdeal() {
-  if (currentLapId === null) return;
-  const scope = $("ideal-scope").value;
-  const ideal = await get(`/api/laps/${currentLapId}/ideal?scope=${scope}`).catch(() => null);
+    onMounted(async () => {
+      sessions.value = (await get("/api/sessions")) || [];
+      if (sessions.value.length) sessionId.value = sessions.value[0].id;
+    });
 
-  if (!ideal || ideal.detail) {
-    $("ideal-summary").textContent = "нет чистых кругов для идеала";
-    $("ideal-segments").innerHTML = "";
-    return;
-  }
+    watch(sessionId, async (id) => {
+      if (id == null) return;
+      laps.value = (await get(`/api/sessions/${id}/laps`)) || [];
+      lapId.value = laps.value.length ? laps.value[0].id : null;
+    });
 
-  // «Резерв» — сколько ещё лежит между лучшим реальным кругом и идеальным:
-  // время, которое пилот уже показывал, но раскидал по разным кругам.
-  $("ideal-summary").textContent =
-    `идеал ${fmt(ideal.ideal_time)} с из ${ideal.lap_count} чистых кругов` +
-    ` — лучший реальный ${fmt(ideal.best_real_duration)} с` +
-    ` — резерв ${fmt(ideal.gain_available)} с`;
+    watch(lapId, async (id) => {
+      const seq = ++lapSeq;
+      detail.value = comparison.value = trace.value = refTrace.value = null;
+      if (id == null) return;
 
-  $("ideal-segments").innerHTML =
-    "<tr><th>поворот</th><th>лучшее время, с</th><th>из круга</th></tr>" +
-    ideal.segments
-      .map(
-        (s) =>
-          `<tr><td>${s.turn_no ?? "—"}</td><td align="right">${fmt(s.duration_s)}</td>` +
-          `<td align="right">${s.source_lap_id}</td></tr>`
-      )
-      .join("");
-}
+      const [d, c, t] = await Promise.all([
+        get(`/api/laps/${id}`),
+        get(`/api/compare?lap=${id}`),
+        get(`/api/laps/${id}/trace?channels=Speed,Throttle,Brake`),
+      ]);
+      if (seq !== lapSeq) return;
+      detail.value = d;
+      comparison.value = c;
+      trace.value = t;
 
-function drawDelta(delta) {
-  const w = 1000, h = 200, pad = 10;
-  const limit = Math.max(0.1, ...delta.map(Math.abs));
-  const x = (i) => (i / (delta.length - 1)) * w;
-  const y = (v) => h / 2 - (v / limit) * (h / 2 - pad);
-  const path = delta.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  $("chart").innerHTML =
-    `<line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="#bbb"/>` +
-    `<path d="${path}" fill="none" stroke="#c00" stroke-width="1.5"/>` +
-    `<text x="4" y="14" font-size="11">+${limit.toFixed(2)} с (медленнее)</text>` +
-    `<text x="4" y="${h - 4}" font-size="11">-${limit.toFixed(2)} с (быстрее)</text>`;
-}
+      if (c) {
+        const r = await get(`/api/laps/${c.reference_lap_id}/trace?channels=Speed`);
+        if (seq === lapSeq) refTrace.value = r;
+      }
+    });
 
-$("sessions").onchange = (e) => loadLaps(e.target.value);
-$("laps").onchange = (e) => loadLap(e.target.value);
-$("ideal-scope").onchange = loadIdeal;
-loadSessions();
+    watch([lapId, idealScope], async ([id, scope]) => {
+      const seq = ++idealSeq;
+      ideal.value = null;
+      if (id == null) return;
+      const result = await get(`/api/laps/${id}/ideal?scope=${scope}`);
+      if (seq === idealSeq) ideal.value = result;
+    });
+
+    // ---------- производные значения ----------
+
+    const session = computed(() => sessions.value.find((s) => s.id === sessionId.value) || null);
+    const lap = computed(() => laps.value.find((l) => l.id === lapId.value) || null);
+
+    const findings = computed(() => (detail.value ? detail.value.findings : []));
+    const metrics = computed(() => (detail.value ? detail.value.metrics : {}));
+    const metricCount = computed(() => Object.keys(metrics.value).length);
+
+    const refLabel = computed(() =>
+      comparison.value ? `Reference lap #${comparison.value.reference_lap_id}` : "Reference lap"
+    );
+
+    const losing = computed(() =>
+      comparison.value ? fmtDelta(comparison.value.total_delta) : "no ref"
+    );
+
+    const losingClass = computed(() => {
+      if (!comparison.value) return "";
+      return comparison.value.total_delta > 0 ? "bad" : "good";
+    });
+
+    // Без этой оговорки «Lap Time − Session Best» на экране не сойдётся с
+    // «Losing»: первое — официальное время со стартом с решётки, второе
+    // считается от линии до линии.
+    const lineToLine = computed(() => {
+      const c = comparison.value;
+      if (!c || Math.abs(c.lap_time - c.lap_duration) <= 0.1) return "";
+      return `line to line ${fmtTime(c.lap_duration)}`;
+    });
+
+    /** Лучшее время участка по номеру поворота — из идеального круга. */
+    const idealByTurn = computed(() => {
+      const map = {};
+      if (ideal.value) {
+        for (const s of ideal.value.segments) {
+          if (s.turn_no != null) map[s.turn_no] = s.duration_s;
+        }
+      }
+      return map;
+    });
+
+    // Ради этой строки всё и затевалось: таблица поворотов сводит два
+    // независимых ответа (/compare и /ideal), и колонка Best дорисовывается
+    // сама, когда идеал доедет. Раньше это был проход по DOM после загрузки.
+    const turnRows = computed(() =>
+      (comparison.value ? comparison.value.per_turn : []).map((t) => ({
+        ...t,
+        best: idealByTurn.value[t.turn_no] ?? null,
+      }))
+    );
+
+    const turnsPlaceholder = computed(() =>
+      comparison.value
+        ? "No turns marked for this track + car yet."
+        : "No reference lap selected for this track + car yet."
+    );
+
+    const idealSegments = computed(() => (ideal.value ? ideal.value.segments : []));
+
+    const idealSummary = computed(() => {
+      const i = ideal.value;
+      if (!i) return "No clean laps available to build an ideal lap.";
+      // «Резерв» — сколько лежит между лучшим реальным кругом и идеальным:
+      // время, которое пилот уже показывал, но раскидал по разным кругам.
+      return (
+        `Ideal ${fmtTime(i.ideal_time)} from ${i.lap_count} clean laps · ` +
+        `best real ${fmtTime(i.best_real_duration)} · reserve ${fmtNum(i.gain_available)}s`
+      );
+    });
+
+    const idealGain = computed(() =>
+      ideal.value ? `${fmtNum(ideal.value.gain_available, 2)}s` : "—"
+    );
+
+    // Консистентность — разброс времён чистых кругов сессии относительно среднего.
+    const consistency = computed(() => {
+      const times = laps.value.filter((l) => l.is_clean && l.duration_s).map((l) => l.duration_s);
+      if (times.length < 2) return "—";
+      const mean = times.reduce((a, b) => a + b, 0) / times.length;
+      const sd = Math.sqrt(times.reduce((a, b) => a + (b - mean) ** 2, 0) / times.length);
+      return `${(100 * (1 - sd / mean)).toFixed(1)}%`;
+    });
+
+    // Speed в трейсе — м/с, макет подписан km/h.
+    const speedKmh = computed(() =>
+      trace.value && trace.value.channels.Speed
+        ? trace.value.channels.Speed.map((v) => v * 3.6)
+        : null
+    );
+
+    const refSpeedKmh = computed(() =>
+      refTrace.value && refTrace.value.channels.Speed
+        ? refTrace.value.channels.Speed.map((v) => v * 3.6)
+        : null
+    );
+
+    const topSpeed = computed(() =>
+      speedKmh.value ? Math.round(Math.max(...speedKmh.value)) : "—"
+    );
+
+    /** Ломаная по массиву значений в координатах viewBox графика. */
+    function polyline(values, width, height, pad, lo, hi) {
+      const span = hi - lo || 1;
+      const x = (i) => (i / (values.length - 1)) * width;
+      const y = (v) => height - pad - ((v - lo) / span) * (height - pad * 2);
+      return values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
+    }
+
+    /** Общая шкала для своей скорости и эталонной, чтобы кривые были сравнимы. */
+    const speedScale = computed(() => {
+      if (!speedKmh.value) return null;
+      const all = refSpeedKmh.value ? speedKmh.value.concat(refSpeedKmh.value) : speedKmh.value;
+      return { lo: Math.min(...all), hi: Math.max(...all) };
+    });
+
+    const speedPath = computed(() =>
+      speedKmh.value && speedScale.value
+        ? polyline(speedKmh.value, 1000, 150, 18, speedScale.value.lo, speedScale.value.hi)
+        : ""
+    );
+
+    const speedRefPath = computed(() =>
+      refSpeedKmh.value && speedScale.value
+        ? polyline(refSpeedKmh.value, 1000, 150, 18, speedScale.value.lo, speedScale.value.hi)
+        : ""
+    );
+
+    /** Заливка от нуля: Throttle и Brake приходят долями 0..1. */
+    function areaPath(values) {
+      const n = values.length;
+      const x = (i) => (i / (n - 1)) * 1000;
+      const y = (v) => 110 - 8 - v * (110 - 16);
+      const body = values.map((v, i) => `L${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
+      return `M0 ${y(0).toFixed(1)} ${body} L1000 ${y(0).toFixed(1)} Z`;
+    }
+
+    const throttlePath = computed(() =>
+      trace.value && trace.value.channels.Throttle ? areaPath(trace.value.channels.Throttle) : ""
+    );
+
+    const brakePath = computed(() =>
+      trace.value && trace.value.channels.Brake ? areaPath(trace.value.channels.Brake) : ""
+    );
+
+    const deltaLimit = computed(() =>
+      comparison.value ? Math.max(0.1, ...comparison.value.delta.map(Math.abs)) : 0
+    );
+
+    const deltaPath = computed(() =>
+      comparison.value
+        ? polyline(comparison.value.delta, 1000, 110, 8, -deltaLimit.value, deltaLimit.value)
+        : ""
+    );
+
+    const deltaScale = computed(() =>
+      comparison.value ? `±${deltaLimit.value.toFixed(2)}s · above the line = slower` : ""
+    );
+
+    return {
+      sessions, sessionId, laps, lapId, idealScope,
+      session, lap, findings, metrics, metricCount,
+      refLabel, losing, losingClass, lineToLine,
+      turnRows, turnsPlaceholder, idealSegments, idealSummary, idealGain,
+      consistency, topSpeed,
+      speedPath, speedRefPath, throttlePath, brakePath, deltaPath, deltaScale,
+      fmtTime, fmtDelta, fmtNum,
+    };
+  },
+}).mount("#app");
 </script>
+</body>
+</html>
