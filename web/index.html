@@ -8,6 +8,8 @@
 -->
 <h1>iRacing Coach</h1>
 
+<div id="error" style="display:none;background:#fdd;border:1px solid #c00;padding:6px;margin:6px 0"></div>
+
 <div>
   <label>Сессия: <select id="sessions"></select></label>
   <label>Круг: <select id="laps"></select></label>
@@ -40,8 +42,39 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const get = (url) => fetch(url).then((r) => r.json());
 const fmt = (v, d = 3) => (v === null || v === undefined ? "—" : Number(v).toFixed(d));
+
+class ApiError extends Error {
+  constructor(status, detail) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+// Проверять r.ok обязательно: у ошибки FastAPI тело — тоже JSON ({"detail": …}),
+// и без проверки оно уезжает дальше как данные. Именно так сломанная схема базы
+// однажды доехала до экрана в виде «эталон не выбран».
+const get = async (url) => {
+  const response = await fetch(url);
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status, body?.detail ?? response.statusText);
+  return body;
+};
+
+// 404 — данных законно нет (нет эталона, нет чистых кругов). Всё остальное —
+// поломка, и её нельзя показывать как пустоту.
+const optional = (request) =>
+  request.catch((error) => {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  });
+
+function showError(error) {
+  $("error").style.display = "";
+  $("error").textContent = `${error.status ? `ошибка ${error.status}` : "ошибка"}: ${error.message}`;
+}
+
+window.addEventListener("unhandledrejection", (e) => showError(e.reason));
 
 let currentLapId = null;
 
@@ -69,7 +102,7 @@ async function loadLap(lapId) {
   loadIdeal();
   const [detail, comparison] = await Promise.all([
     get(`/api/laps/${lapId}`),
-    get(`/api/compare?lap=${lapId}`).catch(() => null),
+    optional(get(`/api/compare?lap=${lapId}`)),
   ]);
 
   $("metrics").innerHTML = Object.entries(detail.metrics)
@@ -108,9 +141,9 @@ async function loadLap(lapId) {
 async function loadIdeal() {
   if (currentLapId === null) return;
   const scope = $("ideal-scope").value;
-  const ideal = await get(`/api/laps/${currentLapId}/ideal?scope=${scope}`).catch(() => null);
+  const ideal = await optional(get(`/api/laps/${currentLapId}/ideal?scope=${scope}`));
 
-  if (!ideal || ideal.detail) {
+  if (!ideal) {
     $("ideal-summary").textContent = "нет чистых кругов для идеала";
     $("ideal-segments").innerHTML = "";
     return;

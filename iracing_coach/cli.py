@@ -124,7 +124,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _use_utf8()
     args = build_parser().parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except db.SchemaError as exc:
+        # Схема базы — не то, на чём полезен traceback: тут нужно понятное
+        # «что случилось и что делать», а сама база осталась нетронутой.
+        print(f"ошибка схемы базы: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

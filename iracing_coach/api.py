@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -23,7 +24,28 @@ from .turns import Turn
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
-app = FastAPI(title="iRacing Coach", docs_url="/api/docs")
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Сказать про расхождение схемы на старте, а не на первом запросе.
+
+    Отказаться подниматься нельзя: базы может ещё не быть — дашборд имеют право
+    открыть до первого импорта. Поэтому громко пишем в лог, а сами запросы
+    получат 500 с тем же текстом.
+    """
+    conn = db.connect(db.DEFAULT_DB_PATH, ensure_schema=False)
+    try:
+        db.check_version(conn)
+    except db.SchemaVersionError as exc:
+        log.error("схема базы %s непригодна: %s", db.DEFAULT_DB_PATH, exc)
+    finally:
+        conn.close()
+    yield
+
+
+app = FastAPI(title="iRacing Coach", docs_url="/api/docs", lifespan=_lifespan)
 
 
 @contextmanager
@@ -33,10 +55,18 @@ def _conn() -> Iterator[sqlite3.Connection]:
     Штатный контекст-менеджер sqlite3 завершает транзакцию, но соединение не
     закрывает — на каждом запросе утекал бы хэндл, и база оставалась бы
     заблокированной для импорта.
+
+    Схему здесь не создаём и не мигрируем (это блокировка записи на каждый
+    запрос), но версию проверяем: иначе устаревшая база отвечает
+    `OperationalError` из середины запроса, и наружу это выглядит как отсутствие
+    данных, а не как поломка.
     """
     conn = db.connect(db.DEFAULT_DB_PATH, ensure_schema=False)
     try:
+        db.check_version(conn)
         yield conn
+    except db.SchemaVersionError as exc:
+        raise HTTPException(500, str(exc)) from exc
     finally:
         conn.close()
 
