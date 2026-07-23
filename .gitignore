@@ -8,3 +8,7 @@ __pycache__/
 .pytest_cache/
 web/track.webm
 .playwright-mcp/
+
+# Настройки провайдера LLM: ключ там не лежит (только имя env-переменной), но
+# base_url и выбор модели личные. В репозитории — ai.example.toml.
+ai.toml

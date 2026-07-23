@@ -1,0 +1,104 @@
+"""Досье сессии — компактная сводка для первого хода модели.
+
+Досье здесь страховка: архитектура, целиком стоящая на дисциплине вызова
+инструментов, не заработает на слабой локальной модели, а именно её сюда однажды
+подключат. Поэтому первый ход всегда несёт готовую сводку, а инструменты — для
+углубления.
+
+Все числа берутся только из `SessionFacts` (Инвариант 2). `build` отдаёт
+структуру для хранения в `ai_threads.dossier` ровно в том виде, что видит модель;
+`render` переводит её в текст промпта. Обе функции детерминированы — на этом
+держится golden-тест.
+"""
+
+from __future__ import annotations
+
+from .facts import SessionFacts
+
+
+def build(facts: SessionFacts) -> dict:
+    """Структура досье. Каждый блок — вызов одного метода фактов."""
+    return {
+        "context": facts.context(),
+        "setup": facts.setup(),
+        "laps": facts.lap_summary(),
+        "tyres": facts.tyres(),
+        "dampers": facts.dampers(),
+        "balance": facts.balance(),
+        "notes": facts.notes(),
+    }
+
+
+def _render_context(ctx: dict) -> str:
+    bits = [
+        f"Трасса: {ctx['track']}",
+        f"Машина: {ctx['car']}",
+        f"Тип сессии: {ctx['session_type']}",
+        f"Чистых кругов: {ctx['clean_laps']}",
+    ]
+    if ctx.get("air_temp_c") is not None:
+        bits.append(f"Воздух: {ctx['air_temp_c']} °C")
+    if ctx.get("track_temp_c") is not None:
+        bits.append(f"Трасса: {ctx['track_temp_c']} °C")
+    if ctx.get("track_wetness") is not None:
+        bits.append(f"Влажность: {ctx['track_wetness']}")
+    return "\n".join(bits)
+
+
+def _render_setup(setup: list[dict]) -> str:
+    if not setup:
+        return "Сетап: нет в файле (импортирован до reparse)."
+    return "\n".join(f"  {p['path']}: {p['raw']}" for p in setup)
+
+
+def _render_laps(laps: dict) -> str:
+    head = (
+        f"Лучший: {laps['best_time']} с, медиана: {laps['median_time']} с,"
+        f" разброс: {laps['spread_s']} с"
+    )
+    rows = [
+        f"  круг {lap['lap_no']}: {lap['lap_time']} с"
+        f" (с поправкой на топливо {lap['fuel_corrected_time']} с,"
+        f" бак {lap['fuel_start_l']} л)"
+        for lap in laps["laps"]
+    ]
+    return head + "\n" + "\n".join(rows)
+
+
+def _render_corners(grouped: dict[str, dict[str, float]]) -> str:
+    if not grouped:
+        return "  нет данных (сессия до reparse)"
+    lines = []
+    for corner in ("LF", "RF", "LR", "RR"):
+        metrics = grouped.get(corner)
+        if not metrics:
+            continue
+        body = ", ".join(f"{key}={value}" for key, value in sorted(metrics.items()))
+        lines.append(f"  {corner}: {body}")
+    return "\n".join(lines)
+
+
+def _render_balance(balance: dict[str, float]) -> str:
+    if not balance:
+        return "  нет данных (сессия до reparse)"
+    return "\n".join(f"  {key}={value}" for key, value in sorted(balance.items()))
+
+
+def _render_notes(notes: list[dict]) -> str:
+    if not notes:
+        return "  нет"
+    return "\n".join(f"  поворот {n['turn_no']}: {n['note']}" for n in notes)
+
+
+def render(dossier: dict) -> str:
+    """Досье в текст промпта. Порядок и формат фиксированы."""
+    return "\n\n".join([
+        "# Досье сессии",
+        "## Контекст\n" + _render_context(dossier["context"]),
+        "## Сетап\n" + _render_setup(dossier["setup"]),
+        "## Круги\n" + _render_laps(dossier["laps"]),
+        "## Шины (среднее по чистым кругам)\n" + _render_corners(dossier["tyres"]),
+        "## Амортизаторы и клиренс\n" + _render_corners(dossier["dampers"]),
+        "## Баланс\n" + _render_balance(dossier["balance"]),
+        "## Заметки пилота\n" + _render_notes(dossier["notes"]),
+    ])
