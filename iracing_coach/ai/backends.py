@@ -101,3 +101,91 @@ def to_openai_messages(system: str, messages: Sequence[Message]) -> list[dict]:
         else:
             out.append({"role": m.role, "content": m.text})
     return out
+
+
+# -- провайдеры --------------------------------------------------------------
+
+
+class AnthropicProvider:
+    """Claude через официальный SDK. `client` можно передать (для тестов)."""
+
+    name = "anthropic"
+
+    def __init__(self, model: str, api_key: str, max_tokens: int = DEFAULT_MAX_TOKENS,
+                 client=None) -> None:
+        self.model = model
+        self._max_tokens = max_tokens
+        if client is None:
+            import anthropic  # ленивый импорт: без запроса к инженеру SDK не нужен
+            client = anthropic.Anthropic(api_key=api_key)
+        self._client = client
+
+    def stream(self, system: str, messages, tools) -> Iterator:
+        kwargs = {
+            "model": self.model,
+            "max_tokens": self._max_tokens,
+            "system": system,
+            "messages": to_anthropic_messages(messages),
+        }
+        if tools:
+            kwargs["tools"] = to_anthropic_tools(tools)
+        with self._client.messages.stream(**kwargs) as stream:
+            for text in stream.text_stream:
+                yield TextChunk(text)
+            final = stream.get_final_message()
+        for block in final.content:
+            if getattr(block, "type", None) == "tool_use":
+                yield ToolCall(id=block.id, name=block.name, arguments=dict(block.input))
+        yield TurnEnd()
+
+
+class OpenAICompatProvider:
+    """OpenAI-совместимый эндпоинт (в т.ч. локальная модель) через SDK openai.
+
+    Ключ у локальных эндпоинтов часто не нужен, но `openai.OpenAI` требует
+    непустой — подставляем заглушку, эндпоинт её игнорирует.
+    """
+
+    name = "openai_compat"
+
+    def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None,
+                 max_tokens: int = DEFAULT_MAX_TOKENS, client=None) -> None:
+        self.model = model
+        self._max_tokens = max_tokens
+        if client is None:
+            import openai  # ленивый импорт
+            client = openai.OpenAI(api_key=api_key or "not-needed", base_url=base_url)
+        self._client = client
+
+    def stream(self, system: str, messages, tools) -> Iterator:
+        kwargs = {
+            "model": self.model,
+            "max_tokens": self._max_tokens,
+            "messages": to_openai_messages(system, messages),
+            "stream": True,
+        }
+        if tools:
+            kwargs["tools"] = to_openai_tools(tools)
+            kwargs["tool_choice"] = "auto"
+
+        frags: dict[int, dict] = {}
+        for chunk in self._client.chat.completions.create(**kwargs):
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if getattr(delta, "content", None):
+                yield TextChunk(delta.content)
+            for tc in (getattr(delta, "tool_calls", None) or []):
+                frag = frags.setdefault(tc.index, {"id": None, "name": None, "args": ""})
+                if tc.id:
+                    frag["id"] = tc.id
+                if tc.function and tc.function.name:
+                    frag["name"] = tc.function.name
+                if tc.function and tc.function.arguments:
+                    frag["args"] += tc.function.arguments
+
+        for index in sorted(frags):
+            frag = frags[index]
+            args = json.loads(frag["args"]) if frag["args"].strip() else {}
+            yield ToolCall(id=frag["id"] or f"call_{index}", name=frag["name"], arguments=args)
+        yield TurnEnd()

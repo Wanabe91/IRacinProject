@@ -70,3 +70,112 @@ def test_to_openai_tools_wraps_in_function():
          "function": {"name": "notes", "description": "заметки",
                       "parameters": {"type": "object"}}}
     ]
+
+
+# -- разбор стрима на подставных клиентах -------------------------------------
+
+
+class _FakeAnthropicStream:
+    """Контекст-менеджер как у client.messages.stream: текст плюс финальное сообщение."""
+
+    def __init__(self, texts, tool_uses):
+        self._texts = texts
+        self._final = SimpleNamespace(content=[
+            SimpleNamespace(type="tool_use", id=tu[0], name=tu[1], input=tu[2])
+            for tu in tool_uses
+        ])
+        self.seen = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    @property
+    def text_stream(self):
+        return iter(self._texts)
+
+    def get_final_message(self):
+        return self._final
+
+
+class _FakeAnthropicClient:
+    def __init__(self, texts, tool_uses):
+        self._texts = texts
+        self._tool_uses = tool_uses
+        self.calls = []
+        self.messages = SimpleNamespace(stream=self._stream)
+
+    def _stream(self, **kwargs):
+        self.calls.append(kwargs)
+        return _FakeAnthropicStream(self._texts, self._tool_uses)
+
+
+def test_anthropic_stream_yields_text_then_tool_then_end():
+    client = _FakeAnthropicClient(
+        texts=["Смотрю ", "шины."],
+        tool_uses=[("c1", "tyre_detail", {"corner": "LF"})],
+    )
+    provider = backends.AnthropicProvider(model="claude-sonnet-5", api_key="x", client=client)
+    events = list(provider.stream("СИСТЕМА", [Message(role="user", text="досье")],
+                                  [{"name": "tyre_detail", "description": "d", "parameters": {}}]))
+
+    assert [e.text for e in events if isinstance(e, TextChunk)] == ["Смотрю ", "шины."]
+    calls = [e for e in events if isinstance(e, ToolCall)]
+    assert len(calls) == 1 and calls[0].name == "tyre_detail" and calls[0].arguments == {"corner": "LF"}
+    assert isinstance(events[-1], TurnEnd)
+    # Системный промпт и инструменты дошли до клиента в формате Anthropic.
+    assert client.calls[0]["system"] == "СИСТЕМА"
+    assert client.calls[0]["tools"][0]["input_schema"] == {}
+
+
+class _FakeOpenAIClient:
+    def __init__(self, chunks):
+        self._chunks = chunks
+        self.calls = []
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        return iter(self._chunks)
+
+
+def _openai_chunk(content=None, tool_calls=None):
+    delta = SimpleNamespace(content=content, tool_calls=tool_calls)
+    return SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
+
+
+def _openai_tc(index, tc_id=None, name=None, args=None):
+    return SimpleNamespace(index=index, id=tc_id,
+                           function=SimpleNamespace(name=name, arguments=args))
+
+
+def test_openai_stream_assembles_fragmented_tool_call():
+    chunks = [
+        _openai_chunk(content="Смотрю "),
+        _openai_chunk(content="шины."),
+        _openai_chunk(tool_calls=[_openai_tc(0, tc_id="c1", name="tyre_detail", args='{"cor')]),
+        _openai_chunk(tool_calls=[_openai_tc(0, args='ner": "LF"}')]),
+    ]
+    client = _FakeOpenAIClient(chunks)
+    provider = backends.OpenAICompatProvider(model="local", client=client)
+    events = list(provider.stream("СИСТЕМА", [Message(role="user", text="досье")],
+                                  [{"name": "tyre_detail", "description": "d", "parameters": {}}]))
+
+    assert [e.text for e in events if isinstance(e, TextChunk)] == ["Смотрю ", "шины."]
+    calls = [e for e in events if isinstance(e, ToolCall)]
+    assert len(calls) == 1
+    assert calls[0].id == "c1" and calls[0].name == "tyre_detail"
+    assert calls[0].arguments == {"corner": "LF"}
+    assert isinstance(events[-1], TurnEnd)
+    # Инструменты переданы в формате OpenAI.
+    assert client.calls[0]["tools"][0]["type"] == "function"
+
+
+def test_openai_stream_without_tools_omits_tool_params():
+    client = _FakeOpenAIClient([_openai_chunk(content="готово")])
+    provider = backends.OpenAICompatProvider(model="local", client=client)
+    list(provider.stream("С", [Message(role="user", text="д")], []))
+    assert "tools" not in client.calls[0]
+    assert "tool_choice" not in client.calls[0]
