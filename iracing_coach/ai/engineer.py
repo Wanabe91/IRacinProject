@@ -105,20 +105,18 @@ def _drain_turn(
     yield "".join(parts), tuple(calls)
 
 
-def run(
+def _run_loop(
     provider: LlmProvider,
     facts,
-    dossier_text: str,
-    question: str | None = None,
-    max_tool_rounds: int = 8,
+    messages: list[Message],
+    max_tool_rounds: int,
 ) -> Iterator[EngineerEvent]:
-    """Прогнать разбор и отдать поток событий.
+    """Крутить «спросить модель → выполнить инструменты → вернуть результаты».
 
-    `facts` — `SessionFacts` той же сессии, что и досье: инструменты берут числа
-    только через него. История треда копится в `messages` и отдаётся в `Done` для
-    сохранения в `ai_messages`.
+    `messages` дополняется на месте и уезжает в `Done` целиком; вызывающий сам
+    решает, весь список сохранять или только новый хвост. Общий и для первого
+    разбора (`run`), и для дозапроса (`continue_thread`) — разница лишь в засеве.
     """
-    messages: list[Message] = [_first_message(dossier_text, question)]
     rounds = 0
 
     while True:
@@ -149,3 +147,38 @@ def run(
             break
 
     yield Done(messages)
+
+
+def run(
+    provider: LlmProvider,
+    facts,
+    dossier_text: str,
+    question: str | None = None,
+    max_tool_rounds: int = 8,
+) -> Iterator[EngineerEvent]:
+    """Прогнать разбор и отдать поток событий.
+
+    `facts` — `SessionFacts` той же сессии, что и досье: инструменты берут числа
+    только через него. История треда копится в `messages` и отдаётся в `Done` для
+    сохранения в `ai_messages`.
+    """
+    messages: list[Message] = [_first_message(dossier_text, question)]
+    yield from _run_loop(provider, facts, messages, max_tool_rounds)
+
+
+def continue_thread(
+    provider: LlmProvider,
+    facts,
+    history: Sequence[Message],
+    question: str,
+    max_tool_rounds: int = 8,
+) -> Iterator[EngineerEvent]:
+    """Дозапрос по существующему треду.
+
+    `history` — сплющенные текстовые ходы прошлого диалога (см. `store.load_history`).
+    Засеваем ими цикл плюс новым вопросом; `Done.messages` несёт весь список, но
+    сохранять из него нужно только новый хвост — `messages[len(history):]`.
+    """
+    ask = (question or "").strip() or DEFAULT_QUESTION
+    messages: list[Message] = [*history, Message(role="user", text=ask)]
+    yield from _run_loop(provider, facts, messages, max_tool_rounds)

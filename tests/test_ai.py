@@ -12,7 +12,7 @@ from conftest import build_ibt, synth_session
 from iracing_coach import db, ingest
 from iracing_coach.ai import config, dossier, engineer
 from iracing_coach.ai.facts import SessionFacts
-from iracing_coach.ai.provider import FakeProvider, ProviderError, TextChunk, ToolCall
+from iracing_coach.ai.provider import FakeProvider, Message, ProviderError, TextChunk, ToolCall
 from iracing_coach.ai.tools import run_tool
 
 CORNERS = ("LF", "RF", "LR", "RR")
@@ -139,6 +139,25 @@ def test_engineer_runs_tools_then_answers(facts):
     assert done, "цикл должен завершиться Done"
     # Результат инструмента ушёл обратно модели вторым вызовом.
     assert any(m.role == "tool" for m in provider.seen[1])
+
+
+def test_continue_thread_flattens_history_and_saves_only_tail(facts):
+    """Дозапрос: старая история дошла до модели, а сохранять надо только хвост."""
+    history = [
+        Message(role="user", text="ДОСЬЕ\n\n---\nвопрос1"),
+        Message(role="assistant", text="ответ1"),
+    ]
+    provider = FakeProvider(script=[[TextChunk("ответ2")]])
+    events = list(engineer.continue_thread(provider, facts, history, "вопрос2"))
+
+    # До модели уехала вся история плюс новый вопрос.
+    assert [m.text for m in provider.seen[0]] == [
+        "ДОСЬЕ\n\n---\nвопрос1", "ответ1", "вопрос2",
+    ]
+    # `Done.messages` несёт весь список, но новый хвост — только вопрос и ответ.
+    done = next(e for e in events if isinstance(e, engineer.Done))
+    tail = done.messages[len(history):]
+    assert [(m.role, m.text) for m in tail] == [("user", "вопрос2"), ("assistant", "ответ2")]
 
 
 def test_engineer_stops_at_max_tool_rounds(facts):
