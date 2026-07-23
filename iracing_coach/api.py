@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
@@ -13,12 +14,13 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import db, profile as profile_mod, settings as app_settings
-from .ai import config as ai_config
+from .ai import config as ai_config, dossier as ai_dossier, engineer, store
+from .ai.facts import FactsError, SessionFacts
 from .ai.provider import ProviderError
 from .metrics import ideal_lap_time, per_turn_delta
 from .traces import read_trace
@@ -420,6 +422,186 @@ def lap_ideal(lap_id: int, scope: str = "all") -> dict:
             for seg in segments
         ],
     }
+
+
+# -- ИИ-инженер --------------------------------------------------------------
+#
+# Слой строго надстроечный: конкретные реализации провайдеров сюда не
+# импортируются, `build_provider` тянет их лениво. Стриминговые ручки собирают
+# досье и создают тред до старта стрима, а на время ответа держат одно читающее
+# соединение (закрывается в `finally` генератора). Провайдер не настроен —
+# аккуратная JSON-ошибка ещё до открытия стрима.
+
+
+class EngineerAsk(BaseModel):
+    """Вопрос инженеру. Пусто — берётся вопрос по умолчанию (общий разбор)."""
+
+    question: str = ""
+
+
+def _provider_or_error() -> tuple[ai_config.AiConfig, object]:
+    """Конфиг и собранный провайдер, либо HTTP-ошибка до открытия стрима."""
+    try:
+        cfg = ai_config.load()
+    except ProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if cfg is None:
+        raise HTTPException(503, "ИИ-инженер не настроен — задай провайдера в /settings")
+    try:
+        return cfg, ai_config.build_provider(cfg)
+    except ProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+def _open_reading_conn() -> sqlite3.Connection:
+    """Читающее соединение для стрима: живёт дольше тела ручки, поэтому не через
+    `_conn()`. `check_same_thread=False` — генератор крутится в потоке пула."""
+    conn = db.connect(db.DEFAULT_DB_PATH, ensure_schema=False, check_same_thread=False)
+    try:
+        db.check_version(conn)
+    except db.SchemaVersionError as exc:
+        conn.close()
+        raise HTTPException(500, str(exc)) from exc
+    return conn
+
+
+def _sse(payload: dict) -> str:
+    """Один кадр SSE. `ensure_ascii=False` — в тексте кириллица."""
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _tool_frame(event: engineer.ToolInvoked) -> dict:
+    """Кадр активности инструмента: только имя и аргументы. Сырой результат
+    остаётся на бэкенде — модели он нужен, дашборду нет."""
+    return {"type": "tool", "name": event.name, "arguments": event.arguments}
+
+
+def _engineer_stream(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    events: Iterator[engineer.EngineerEvent],
+    save_from: int,
+) -> Iterator[str]:
+    """Перевести события инженера в кадры SSE, на `Done` сохранить новый хвост.
+
+    Широкий `except` намеренный: обрыв посреди ответа (таймаут, лимит, разрыв
+    провайдера) отдаём кадром `error` — остальной дашборд остаётся жив, а не
+    падает 500. Соединение закрывается в любом случае.
+    """
+    try:
+        for event in events:
+            if isinstance(event, engineer.Say):
+                yield _sse({"type": "text", "text": event.text})
+            elif isinstance(event, engineer.ToolInvoked):
+                yield _sse(_tool_frame(event))
+            elif isinstance(event, engineer.Truncated):
+                yield _sse({"type": "truncated", "rounds": event.rounds})
+            elif isinstance(event, engineer.Done):
+                store.save_messages(conn, thread_id, event.messages[save_from:])
+                yield _sse({"type": "done", "thread_id": thread_id})
+    except Exception as exc:  # noqa: BLE001 — обрыв стрима не должен ронять сервер
+        log.exception("сбой стрима инженера (тред %s)", thread_id)
+        yield _sse({"type": "error", "detail": str(exc)})
+    finally:
+        conn.close()
+
+
+@app.get("/api/ai/status")
+def ai_status() -> dict:
+    """Настроен ли инженер и чем. Фронт по этому решает, что рисовать."""
+    return _provider_view()
+
+
+@app.get("/api/sessions/{session_id}/setup")
+def session_setup(session_id: int) -> dict:
+    """Плоский сетап сессии. Пустой список ⇒ фронт предложит `reparse`."""
+    with _conn() as conn:
+        try:
+            facts = SessionFacts(conn, session_id)
+        except FactsError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"setup": facts.setup()}
+
+
+@app.post("/api/sessions/{session_id}/engineer")
+def engineer_session(session_id: int, body: EngineerAsk | None = None) -> StreamingResponse:
+    """Новый разбор сессии: досье + тред создаются до стрима, ответ идёт SSE."""
+    question = (body.question if body else "").strip()
+    cfg, provider = _provider_or_error()
+    conn = _open_reading_conn()
+    try:
+        facts = SessionFacts(conn, session_id)
+        doss = ai_dossier.build(facts)  # материализует агрегаты до старта стрима
+        dossier_text = ai_dossier.render(doss)
+        thread_id = store.create_thread(conn, session_id, provider.name, provider.model, doss)
+    except FactsError as exc:
+        conn.close()
+        raise HTTPException(404, str(exc)) from exc
+    except Exception:
+        conn.close()
+        raise
+
+    events = engineer.run(provider, facts, dossier_text, question or None, cfg.max_tool_rounds)
+    # Первый разбор сохраняем целиком (в т.ч. первую строку user с досье).
+    return StreamingResponse(
+        _engineer_stream(conn, thread_id, events, save_from=0),
+        media_type="text/event-stream",
+    )
+
+
+@app.post("/api/threads/{thread_id}/messages")
+def thread_message(thread_id: int, body: EngineerAsk) -> StreamingResponse:
+    """Дозапрос по треду: история сплющивается, сохраняется только новый хвост."""
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(422, "вопрос пустой")
+    cfg, provider = _provider_or_error()
+    conn = _open_reading_conn()
+    try:
+        thread = conn.execute(
+            "SELECT id, session_id FROM ai_threads WHERE id = ?", (thread_id,)
+        ).fetchone()
+        if thread is None:
+            raise HTTPException(404, "тред не найден")
+        facts = SessionFacts(conn, int(thread["session_id"]))
+        history = store.load_history(conn, thread_id)
+    except HTTPException:
+        conn.close()
+        raise
+    except FactsError as exc:
+        conn.close()
+        raise HTTPException(404, str(exc)) from exc
+    except Exception:
+        conn.close()
+        raise
+
+    events = engineer.continue_thread(provider, facts, history, question, cfg.max_tool_rounds)
+    # Старую историю не переписываем — сохраняем только новый хвост.
+    return StreamingResponse(
+        _engineer_stream(conn, thread_id, events, save_from=len(history)),
+        media_type="text/event-stream",
+    )
+
+
+@app.get("/api/threads/{thread_id}")
+def get_thread(thread_id: int) -> dict:
+    """Метаданные треда и вся история сообщений."""
+    with _conn() as conn:
+        thread = conn.execute(
+            "SELECT id, session_id, provider, model, created_at FROM ai_threads WHERE id = ?",
+            (thread_id,),
+        ).fetchone()
+        if thread is None:
+            raise HTTPException(404, "тред не найден")
+        messages = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT role, content, tool_name, created_at FROM ai_messages"
+                " WHERE thread_id = ? ORDER BY id",
+                (thread_id,),
+            )
+        ]
+    return {"thread": dict(thread), "messages": messages}
 
 
 # -- настройки ---------------------------------------------------------------
