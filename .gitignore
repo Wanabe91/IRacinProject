@@ -6,7 +6,7 @@ data/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-web/track.webm
+web/*.webm
 .playwright-mcp/
 
 # Настройки провайдера LLM: ключ там не лежит (только имя env-переменной), но

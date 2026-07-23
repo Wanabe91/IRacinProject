@@ -179,3 +179,16 @@ def test_openai_stream_without_tools_omits_tool_params():
     list(provider.stream("С", [Message(role="user", text="д")], []))
     assert "tools" not in client.calls[0]
     assert "tool_choice" not in client.calls[0]
+
+
+# -- timeout доходит до реального клиента SDK ---------------------------------
+
+
+def test_anthropic_provider_forwards_timeout_to_client():
+    provider = backends.AnthropicProvider(model="m", api_key="k", timeout=12.5)
+    assert provider._client.timeout == 12.5
+
+
+def test_openai_compat_provider_forwards_timeout_to_client():
+    provider = backends.OpenAICompatProvider(model="m", timeout=12.5)
+    assert provider._client.timeout == 12.5

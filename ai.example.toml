@@ -1,15 +1,13 @@
 # Настройки ИИ-инженера по сетапу. Скопируй в ai.toml и поправь под себя.
-# Файл ai.toml в .gitignore. Ключ здесь не хранится — только имя переменной
-# окружения, из которой он читается.
+# Файл ai.toml в .gitignore. Ключ здесь не хранится — он вводится и хранится
+# через страницу настроек (OS credential store), не в этом файле.
 
 kind = "anthropic"            # anthropic | openai_compat
 model = "claude-sonnet-5"
-api_key_env = "ANTHROPIC_API_KEY"
 
 # Для openai_compat (локальная модель, сторонний эндпоинт):
 # kind = "openai_compat"
 # model = "llama-3.3-70b"
-# api_key_env = "OPENAI_API_KEY"
 # base_url = "http://localhost:11434/v1"
 
 # Потолок раундов вызова инструментов за один ответ.

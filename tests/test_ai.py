@@ -185,14 +185,25 @@ def test_config_absent_is_none(tmp_path):
 def test_config_parsed(tmp_path):
     path = tmp_path / "ai.toml"
     path.write_text(
-        'kind = "anthropic"\nmodel = "claude-sonnet-5"\n'
-        'api_key_env = "ANTHROPIC_API_KEY"\nmax_tool_rounds = 5\n',
+        'kind = "anthropic"\nmodel = "claude-sonnet-5"\nmax_tool_rounds = 5\n',
         encoding="utf-8",
     )
     cfg = config.load(path)
     assert cfg.kind == "anthropic" and cfg.model == "claude-sonnet-5"
     assert cfg.max_tool_rounds == 5
     assert config.is_configured(path) is True
+
+
+def test_config_parsed_ignores_stale_api_key_env(tmp_path):
+    """Файл, записанный старой версией (с api_key_env), всё ещё читается."""
+    path = tmp_path / "ai.toml"
+    path.write_text(
+        'kind = "anthropic"\nmodel = "claude-sonnet-5"\n'
+        'api_key_env = "ANTHROPIC_API_KEY"\nmax_tool_rounds = 5\n',
+        encoding="utf-8",
+    )
+    cfg = config.load(path)
+    assert cfg.kind == "anthropic" and cfg.max_tool_rounds == 5
 
 
 def test_config_bad_kind_raises(tmp_path):
@@ -212,15 +223,28 @@ def test_build_provider_openai_compat(monkeypatch):
     assert provider.name == "openai_compat" and provider.model == "local"
 
 
-def test_build_provider_anthropic_needs_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_KEY_TEST", raising=False)
-    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5", api_key_env="ANTHROPIC_KEY_TEST")
+def test_build_provider_anthropic_needs_key(fake_keyring):
+    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5")
     with pytest.raises(ProviderError, match=r"ключ Anthropic"):
         config.build_provider(cfg)
 
 
-def test_build_provider_anthropic_with_key(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_KEY_TEST", "sk-test")
-    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5", api_key_env="ANTHROPIC_KEY_TEST")
+def test_build_provider_anthropic_with_key(fake_keyring):
+    config.set_api_key("anthropic", "sk-test")
+    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5")
     provider = config.build_provider(cfg)
     assert provider.name == "anthropic" and provider.model == "claude-sonnet-5"
+
+
+def test_build_provider_explicit_key_overrides_stored(fake_keyring):
+    config.set_api_key("anthropic", "sk-stored")
+    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5")
+    provider = config.build_provider(cfg, api_key="sk-typed")
+    assert provider._client.api_key == "sk-typed"
+
+
+def test_build_provider_forwards_timeout(fake_keyring):
+    config.set_api_key("anthropic", "sk-test")
+    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5")
+    provider = config.build_provider(cfg, timeout=9.0)
+    assert provider._client.timeout == 9.0

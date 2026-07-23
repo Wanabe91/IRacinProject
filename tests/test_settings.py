@@ -6,6 +6,7 @@ import pytest
 
 from iracing_coach import api, settings
 from iracing_coach.ai import config as ai_config
+from iracing_coach.ai.provider import FakeProvider, ProviderError, TextChunk
 
 
 # -- хранилище настроек ------------------------------------------------------
@@ -44,14 +45,11 @@ def test_validate_dir_counts_ibt(tmp_path):
 # -- запись ai.toml: ключ не сохраняется -------------------------------------
 
 
-def test_write_config_omits_key(tmp_path):
+def test_write_config_has_no_key_fields(tmp_path):
     path = tmp_path / "ai.toml"
-    ai_config.write(
-        ai_config.AiConfig(kind="anthropic", model="claude-sonnet-5", api_key_env="ANTHROPIC_API_KEY"),
-        path,
-    )
+    ai_config.write(ai_config.AiConfig(kind="anthropic", model="claude-sonnet-5"), path)
     text = path.read_text(encoding="utf-8")
-    assert 'api_key_env = "ANTHROPIC_API_KEY"' in text
+    assert "api_key" not in text
     assert "sk-" not in text  # самого ключа в файле быть не должно
     back = ai_config.load(path)
     assert back.model == "claude-sonnet-5"
@@ -83,15 +81,67 @@ def test_get_settings_defaults(isolated):
     assert data["app"]["default_ideal_scope"] == "all"
 
 
-def test_save_provider_writes_ai_toml(isolated):
-    result = api.save_provider(api.ProviderSettings(
-        kind="anthropic", model="claude-sonnet-5", api_key_env="MISSING_KEY_ENV_XYZ"))
+def test_save_provider_writes_ai_toml(isolated, fake_keyring):
+    result = api.save_provider(api.ProviderSettings(kind="anthropic", model="claude-sonnet-5"))
     assert result["saved"] is True
     assert (isolated / "ai.toml").exists()
     data = api.get_settings()
     assert data["provider"]["configured"] is True
     assert data["provider"]["model"] == "claude-sonnet-5"
     assert data["provider"]["key_present"] is False
+
+
+def test_save_provider_stores_key(isolated, fake_keyring):
+    api.save_provider(api.ProviderSettings(kind="anthropic", model="m", api_key="sk-abc"))
+    assert api.get_settings()["provider"]["key_present"] is True
+    assert ai_config.get_api_key("anthropic") == "sk-abc"
+
+
+def test_save_provider_without_key_keeps_existing(isolated, fake_keyring):
+    api.save_provider(api.ProviderSettings(kind="anthropic", model="m", api_key="sk-abc"))
+    api.save_provider(api.ProviderSettings(kind="anthropic", model="m2"))
+    assert ai_config.get_api_key("anthropic") == "sk-abc"
+    assert api.get_settings()["provider"]["model"] == "m2"
+
+
+def test_delete_provider_key(isolated, fake_keyring):
+    ai_config.set_api_key("anthropic", "sk-abc")
+    result = api.delete_provider_key("anthropic")
+    assert result == {"deleted": True}
+    assert ai_config.get_api_key("anthropic") is None
+
+
+def test_delete_provider_key_rejects_bad_kind(isolated, fake_keyring):
+    with pytest.raises(api.HTTPException):
+        api.delete_provider_key("grok")
+
+
+def test_provider_test_endpoint_ok(isolated, monkeypatch):
+    monkeypatch.setattr(
+        api.ai_config, "build_provider",
+        lambda cfg, api_key=None, timeout=None: FakeProvider(script=[[TextChunk("pong")]]),
+    )
+    result = api.test_provider(api.ProviderTestBody(kind="anthropic", model="m", api_key="sk-typed"))
+    assert result == {"ok": True}
+
+
+def test_provider_test_endpoint_reports_error(isolated, monkeypatch):
+    def boom(cfg, api_key=None, timeout=None):
+        raise ProviderError("ключ не найден")
+    monkeypatch.setattr(api.ai_config, "build_provider", boom)
+    result = api.test_provider(api.ProviderTestBody(kind="anthropic", model="m"))
+    assert result["ok"] is False
+    assert "ключ не найден" in result["error"]
+
+
+def test_provider_test_rejects_bad_kind(isolated):
+    with pytest.raises(api.HTTPException):
+        api.test_provider(api.ProviderTestBody(kind="grok", model="m"))
+
+
+def test_provider_test_rejects_empty_model(isolated):
+    with pytest.raises(api.HTTPException):
+        api.test_provider(api.ProviderTestBody(kind="anthropic", model="  "))
 
 
 def test_save_provider_rejects_bad_kind(isolated):

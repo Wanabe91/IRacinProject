@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from . import db, profile as profile_mod, settings as app_settings
 from .ai import config as ai_config, dossier as ai_dossier, engineer, store
 from .ai.facts import FactsError, SessionFacts
-from .ai.provider import ProviderError
+from .ai.provider import Message, ProviderError
 from .metrics import ideal_lap_time, per_turn_delta
 from .traces import read_trace
 from .turns import Turn
@@ -614,13 +614,28 @@ _PROVIDER_KINDS = ("anthropic", "openai_compat")
 
 
 class ProviderSettings(BaseModel):
-    """Провайдер LLM. Ключ не принимаем и не храним — только имя env-переменной."""
+    """Провайдер LLM. `api_key`, если передан непустым, сохраняется в OS
+    credential store; пустой/отсутствующий — существующий сохранённый ключ не
+    трогаем."""
 
     kind: str
     model: str
-    api_key_env: str = ""
+    api_key: str | None = None
     base_url: str = ""
     max_tool_rounds: int = 8
+
+
+class ProviderTestBody(BaseModel):
+    """Тело живой проверки провайдера — те же поля формы, ещё не обязательно сохранённые."""
+
+    kind: str
+    model: str
+    api_key: str | None = None
+    base_url: str = ""
+
+
+#: Проверка соединения не должна висеть на многоминутном дефолтном таймауте SDK.
+_TEST_TIMEOUT_S = 15.0
 
 
 class AppSettingsBody(BaseModel):
@@ -639,21 +654,18 @@ def _provider_view() -> dict:
         cfg = ai_config.load()
     except ProviderError as exc:
         return {"configured": False, "error": str(exc), "kind": "anthropic",
-                "model": "", "api_key_env": "", "base_url": "",
-                "max_tool_rounds": 8, "key_present": False}
+                "model": "", "base_url": "", "max_tool_rounds": 8, "key_present": False}
     if cfg is None:
         return {"configured": False, "kind": "anthropic", "model": "",
-                "api_key_env": "", "base_url": "", "max_tool_rounds": 8,
-                "key_present": False}
+                "base_url": "", "max_tool_rounds": 8, "key_present": False}
     return {
         "configured": True,
         "kind": cfg.kind,
         "model": cfg.model,
-        "api_key_env": cfg.api_key_env,
         "base_url": cfg.base_url,
         "max_tool_rounds": cfg.max_tool_rounds,
-        # Есть ли ключ в окружении сервера — показываем факт, не значение.
-        "key_present": bool(ai_config.api_key(cfg)),
+        # Есть ли ключ в OS credential store — показываем факт, не значение.
+        "key_present": ai_config.get_api_key(cfg.kind) is not None,
     }
 
 
@@ -680,7 +692,7 @@ def get_settings() -> dict:
 
 @app.put("/api/settings/provider")
 def save_provider(body: ProviderSettings) -> dict:
-    """Записать ai.toml. Отклоняем неизвестный провайдер и пустую модель."""
+    """Записать ai.toml. Пустой/отсутствующий api_key не трогает сохранённый ключ."""
     if body.kind not in _PROVIDER_KINDS:
         raise HTTPException(422, f"kind должен быть одним из {_PROVIDER_KINDS}")
     if not body.model.strip():
@@ -691,12 +703,48 @@ def save_provider(body: ProviderSettings) -> dict:
     cfg = ai_config.AiConfig(
         kind=body.kind,
         model=body.model.strip(),
-        api_key_env=body.api_key_env.strip(),
         base_url=body.base_url.strip(),
         max_tool_rounds=body.max_tool_rounds,
     )
     ai_config.write(cfg)
-    return {"saved": True, "key_present": bool(ai_config.api_key(cfg))}
+    if body.api_key and body.api_key.strip():
+        ai_config.set_api_key(cfg.kind, body.api_key.strip())
+    return {"saved": True, "key_present": ai_config.get_api_key(cfg.kind) is not None}
+
+
+@app.delete("/api/settings/provider/key")
+def delete_provider_key(kind: str) -> dict:
+    """Стереть сохранённый ключ провайдера из OS credential store."""
+    if kind not in _PROVIDER_KINDS:
+        raise HTTPException(422, f"kind должен быть одним из {_PROVIDER_KINDS}")
+    ai_config.delete_api_key(kind)
+    return {"deleted": True}
+
+
+@app.post("/api/settings/provider/test")
+def test_provider(body: ProviderTestBody) -> dict:
+    """Живой запрос к провайдеру с текущими полями формы, до Save.
+
+    Ключ: если в форме что-то напечатано — проверяем именно его; иначе падаем
+    на уже сохранённый в OS credential store (см. `build_provider`).
+    """
+    if body.kind not in _PROVIDER_KINDS:
+        raise HTTPException(422, f"kind должен быть одним из {_PROVIDER_KINDS}")
+    if not body.model.strip():
+        raise HTTPException(422, "model не может быть пустым")
+
+    key = body.api_key.strip() if body.api_key and body.api_key.strip() else None
+    cfg = ai_config.AiConfig(kind=body.kind, model=body.model.strip(), base_url=body.base_url.strip())
+    try:
+        provider = ai_config.build_provider(cfg, api_key=key, timeout=_TEST_TIMEOUT_S)
+        events = provider.stream("", [Message(role="user", text="ping")], ())
+        try:
+            next(events)
+        finally:
+            events.close()
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True}
 
 
 @app.put("/api/settings/app")

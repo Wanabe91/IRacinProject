@@ -1,17 +1,21 @@
 """Чтение ai.toml и выбор провайдера.
 
-Разбирается через `tomllib` из стандартной библиотеки — новой зависимости не
-появляется. Ключ никогда не лежит в файле: в файле только имя переменной
-окружения, из которой он читается. Отсутствие ai.toml — не ошибка: инженер
-просто не подключён, а весь остальной дашборд работает как раньше (Инвариант 1).
+Разбирается через `tomllib` из стандартной библиотеки — новой зависимости под
+это не появляется. Ключ никогда не лежит в ai.toml: он в OS credential store
+(Windows Credential Manager через `keyring`), адресуется парой
+(service="iracing-coach", username=kind) — см. `set_api_key`/`get_api_key`.
+Отсутствие ai.toml — не ошибка: инженер просто не подключён, а весь остальной
+дашборд работает как раньше (Инвариант 1).
 """
 
 from __future__ import annotations
 
-import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+import keyring
+from keyring.errors import PasswordDeleteError
 
 from .provider import LlmProvider, ProviderError
 
@@ -20,12 +24,32 @@ DEFAULT_CONFIG_PATH = Path("ai.toml")
 
 _VALID_KINDS = ("anthropic", "openai_compat")
 
+#: Адрес ключа в OS credential store: (service, username=kind).
+_SERVICE = "iracing-coach"
+
+
+def set_api_key(kind: str, key: str) -> None:
+    """Сохранить ключ провайдера в OS credential store."""
+    keyring.set_password(_SERVICE, kind, key)
+
+
+def get_api_key(kind: str) -> str | None:
+    """Ключ провайдера из OS credential store. None — не сохранён."""
+    return keyring.get_password(_SERVICE, kind)
+
+
+def delete_api_key(kind: str) -> None:
+    """Стереть сохранённый ключ провайдера. Молча ок, если его и не было."""
+    try:
+        keyring.delete_password(_SERVICE, kind)
+    except PasswordDeleteError:
+        pass
+
 
 @dataclass(frozen=True)
 class AiConfig:
     kind: str
     model: str
-    api_key_env: str = ""
     base_url: str = ""
     max_tool_rounds: int = 8
 
@@ -53,7 +77,6 @@ def load(path: str | Path | None = None) -> AiConfig | None:
     return AiConfig(
         kind=kind,
         model=str(model),
-        api_key_env=str(data.get("api_key_env", "")),
         base_url=str(data.get("base_url", "")),
         max_tool_rounds=int(data.get("max_tool_rounds", 8)),
     )
@@ -72,17 +95,17 @@ def _toml_escape(value: str) -> str:
 
 
 def write(config: AiConfig, path: str | Path | None = None) -> None:
-    """Записать ai.toml из конфига. Ключ не сохраняется — только имя env-переменной.
+    """Записать ai.toml из конфига. Ключ здесь не хранится — он в OS credential
+    store (см. `set_api_key`); в файле только kind/model/base_url/max_tool_rounds.
 
-    Сериализатор ручной и намеренно узкий: у конфига плоский набор из пяти
+    Сериализатор ручной и намеренно узкий: у конфига плоский набор из четырёх
     ключей, тянуть внешний TOML-писатель ради него — лишняя зависимость.
     """
     lines = [
         "# Сгенерировано страницей настроек. Ключ здесь не хранится —",
-        "# только имя переменной окружения, из которой он читается.",
+        "# он в OS credential store, введён и сохранён через настройки.",
         f'kind = "{_toml_escape(config.kind)}"',
         f'model = "{_toml_escape(config.model)}"',
-        f'api_key_env = "{_toml_escape(config.api_key_env)}"',
     ]
     if config.base_url:
         lines.append(f'base_url = "{_toml_escape(config.base_url)}"')
@@ -92,31 +115,25 @@ def write(config: AiConfig, path: str | Path | None = None) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def api_key(config: AiConfig) -> str | None:
-    """Ключ из переменной окружения, названной в конфиге. None — не задан."""
-    if not config.api_key_env:
-        return None
-    return os.environ.get(config.api_key_env) or None
-
-
-def build_provider(config: AiConfig) -> LlmProvider:
+def build_provider(config: AiConfig, *, api_key: str | None = None,
+                    timeout: float | None = None) -> LlmProvider:
     """Собрать провайдер по конфигу.
 
-    `backends` импортируется лениво: без реального запроса к инженеру SDK не
-    нужны, а `api.py` не должен тянуть их транзитивно (Инвариант надстроечности).
+    `api_key` в явном виде — для проверки ещё не сохранённого ключа (кнопка
+    Test в настройках, см. api.py); по умолчанию берётся сохранённый в OS
+    credential store. `timeout` — только для живой проверки: битый эндпоинт не
+    должен висеть на дефолтном (многоминутном) таймауте SDK. `backends`
+    импортируется лениво: без реального запроса к инженеру SDK не нужны, а
+    `api.py` не должен тянуть их транзитивно (Инвариант надстроечности).
     """
+    key = api_key if api_key is not None else get_api_key(config.kind)
     if config.kind == "anthropic":
         from .backends import AnthropicProvider
-        key = api_key(config)
         if not key:
-            env = config.api_key_env or "(имя переменной не задано в ai.toml)"
-            raise ProviderError(
-                f"ключ Anthropic не найден: задай переменную окружения {env}"
-            )
-        return AnthropicProvider(model=config.model, api_key=key)
+            raise ProviderError("ключ Anthropic не найден: введи его в настройках")
+        return AnthropicProvider(model=config.model, api_key=key, timeout=timeout)
     if config.kind == "openai_compat":
         from .backends import OpenAICompatProvider
-        return OpenAICompatProvider(
-            model=config.model, api_key=api_key(config), base_url=config.base_url or None
-        )
+        return OpenAICompatProvider(model=config.model, api_key=key,
+                                     base_url=config.base_url or None, timeout=timeout)
     raise ProviderError(f"неизвестный провайдер {config.kind!r}")

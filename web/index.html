@@ -38,8 +38,8 @@
     justify-content: center;
   }
 
-  /* Фон: две дрейфующие размытые заливки. Задумывался ролик с трассы —
-     чтобы его подключить,верни <video> из разметки ниже. */
+  /* Фон: две дрейфующие размытые заливки. Лежат под роликом .track-video
+     (см. разметку ниже) и остаются запасным фоном, если видео не загрузилось. */
   .backdrop {
     position: absolute;
     inset: -8%;
@@ -274,23 +274,29 @@
       animation: none;
     }
     .sweep { opacity: .25; }
+    /* Видео не подчиняется CSS-анимациям — гасим отдельно, иначе для
+       просивших меньше движения станет только хуже. */
+    .track-video { display: none; }
   }
 </style>
 </head>
 <body>
 <div class="stage">
 
-  <!--
-    Ролик с трассы подключается сюда — файл в web/, и слой встаёт под .backdrop:
-    <video autoplay muted loop playsinline src="/static/track.mp4"
-           style="position:absolute;inset:-8%;width:116%;height:116%;object-fit:cover;
-                  filter:blur(14px) grayscale(.3) brightness(.55);opacity:.8"></video>
-  -->
-
   <div class="backdrop" aria-hidden="true">
     <div class="backdrop-base"></div>
     <div class="backdrop-sheen"></div>
   </div>
+
+  <!-- Ролик с трассы: сжатая петля track_loop.webm (см. web/*.webm в .gitignore).
+       Слой встаёт над .backdrop — иначе непрозрачные градиенты фона рисуются
+       поверх видео в том же stacking context и полностью его перекрывают.
+       muted+playsinline обязательны для автозапуска. -->
+  <video class="track-video" autoplay muted loop playsinline
+         src="/static/track_loop.webm"
+         style="position:absolute;inset:-8%;width:116%;height:116%;object-fit:cover;
+                filter:blur(14px) grayscale(.3) brightness(.55);opacity:.8"
+         aria-hidden="true"></video>
 
   <div class="sweeps" aria-hidden="true">
     <div class="sweep sweep-1"></div>

@@ -10,9 +10,10 @@
   data/settings.json (settings.py). Ассеты абсолютные (/static/...): страница
   отдаётся отдельным маршрутом /settings, а не из web/ по относительному пути.
 
-  Ключ API намеренно не вводится и не хранится: в проекте инвариант — в файле
-  только ИМЯ переменной окружения, из которой ключ читается. Поэтому поле —
-  «env variable», а не сам ключ, плюс индикатор, виден ли ключ серверу.
+  Ключ API вводится здесь и хранится в OS credential store (Windows Credential
+  Manager через библиотеку keyring), не в файле проекта. Поле никогда не
+  предзаполняется сохранённым значением — сервер отдаёт только факт
+  key_present, не сам ключ.
 -->
 <link rel="stylesheet" href="/static/fonts.css">
 <style>
@@ -260,11 +261,13 @@
       </div>
 
       <div class="field">
-        <label>API key — environment variable</label>
-        <input type="text" v-model="provider.api_key_env"
-               :placeholder="provider.kind === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'">
-        <span class="hint">The key itself is never stored here — only this variable name.
-          The server reads the key from it at request time.</span>
+        <label>API Key</label>
+        <div class="row">
+          <input class="grow" :type="showKey ? 'text' : 'password'" v-model="provider.api_key"
+                 placeholder="Enter to set/replace — leave blank to keep current" autocomplete="off">
+          <button class="mini-btn" @click="showKey = !showKey">{{ showKey ? 'Hide' : 'Show' }}</button>
+        </div>
+        <span class="hint">Stored in the OS credential store, never written to a file in this project.</span>
       </div>
 
       <div class="field">
@@ -274,12 +277,24 @@
 
       <div class="pill" :class="provider.key_present ? 'ok' : 'neutral'">
         <span class="led"></span>
-        <span v-if="provider.key_present">Key detected in server environment</span>
-        <span v-else>No key found in <b>{{ provider.api_key_env || 'that variable' }}</b> — set it and restart the server</span>
+        <span v-if="provider.key_present">Key stored</span>
+        <span v-else>No key stored — enter one above and save</span>
       </div>
       <div class="pill bad" v-if="provider.error">
         <span class="led"></span>
         <span>ai.toml problem: {{ provider.error }}</span>
+      </div>
+
+      <div class="row">
+        <button class="mini-btn" :disabled="testStatus === 'testing'" @click="testProvider">
+          {{ testStatus === 'testing' ? 'Testing…' : 'Test connection' }}
+        </button>
+        <button class="mini-btn" v-if="provider.key_present" @click="clearKey">Clear stored key</button>
+      </div>
+      <div class="pill" :class="testStatus === 'ok' ? 'ok' : 'bad'" v-if="testStatus === 'ok' || testStatus === 'bad'">
+        <span class="led"></span>
+        <span v-if="testStatus === 'ok'">Provider reachable</span>
+        <span v-else>{{ testError }}</span>
       </div>
     </div>
 
@@ -381,9 +396,12 @@ createApp({
     const telemetry_valid = reactive({ exists: false, ibt_count: 0 });
 
     const provider = reactive({
-      kind: "anthropic", model: "", api_key_env: "", base_url: "",
+      kind: "anthropic", model: "", api_key: "", base_url: "",
       max_tool_rounds: 8, key_present: false, error: "",
     });
+    const showKey = ref(false);
+    const testStatus = ref("idle");
+    const testError = ref("");
     const app = reactive({
       telemetry_dir: "", setups_dir: "", iracing_install: "",
       default_ideal_scope: "all", auto_analyse: true,
@@ -423,7 +441,7 @@ createApp({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               kind: provider.kind, model: provider.model,
-              api_key_env: provider.api_key_env, base_url: provider.base_url,
+              api_key: provider.api_key || null, base_url: provider.base_url,
               max_tool_rounds: provider.max_tool_rounds,
             }),
           }),
@@ -439,6 +457,7 @@ createApp({
           }),
         ]);
         provider.key_present = prov.key_present;
+        provider.api_key = "";
         provider.error = "";
         await checkTelemetry();
         saved.value = true;
@@ -450,9 +469,41 @@ createApp({
       }
     }
 
+    async function testProvider() {
+      testStatus.value = "testing";
+      testError.value = "";
+      try {
+        const result = await fetchJson("/api/settings/provider/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: provider.kind, model: provider.model,
+            api_key: provider.api_key || null, base_url: provider.base_url,
+          }),
+        });
+        testStatus.value = result.ok ? "ok" : "bad";
+        testError.value = result.ok ? "" : (result.error || "Provider test failed");
+      } catch (err) {
+        testStatus.value = "bad";
+        testError.value = err.message;
+      }
+    }
+
+    async function clearKey() {
+      try {
+        await fetchJson("/api/settings/provider/key?kind=" + encodeURIComponent(provider.kind), {
+          method: "DELETE",
+        });
+        provider.key_present = false;
+      } catch (err) {
+        loadError.value = "Clear failed: " + err.message;
+      }
+    }
+
     onMounted(loadSettings);
     return { loaded, loadError, busy, saved, telemetryDefault, telemetry_valid,
-             provider, app, checkTelemetry, saveAll };
+             provider, app, checkTelemetry, saveAll,
+             showKey, testStatus, testError, testProvider, clearKey };
   },
 }).mount("#app");
 </script>

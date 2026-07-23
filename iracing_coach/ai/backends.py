@@ -112,12 +112,15 @@ class AnthropicProvider:
     name = "anthropic"
 
     def __init__(self, model: str, api_key: str, max_tokens: int = DEFAULT_MAX_TOKENS,
-                 client=None) -> None:
+                 timeout: float | None = None, client=None) -> None:
         self.model = model
         self._max_tokens = max_tokens
         if client is None:
             import anthropic  # ленивый импорт: без запроса к инженеру SDK не нужен
-            client = anthropic.Anthropic(api_key=api_key)
+            kwargs = {"api_key": api_key}
+            if timeout is not None:
+                kwargs["timeout"] = timeout
+            client = anthropic.Anthropic(**kwargs)
         self._client = client
 
     def stream(self, system: str, messages, tools) -> Iterator:
@@ -149,12 +152,16 @@ class OpenAICompatProvider:
     name = "openai_compat"
 
     def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None,
-                 max_tokens: int = DEFAULT_MAX_TOKENS, client=None) -> None:
+                 max_tokens: int = DEFAULT_MAX_TOKENS, timeout: float | None = None,
+                 client=None) -> None:
         self.model = model
         self._max_tokens = max_tokens
         if client is None:
             import openai  # ленивый импорт
-            client = openai.OpenAI(api_key=api_key or "not-needed", base_url=base_url)
+            kwargs = {"api_key": api_key or "not-needed", "base_url": base_url}
+            if timeout is not None:
+                kwargs["timeout"] = timeout
+            client = openai.OpenAI(**kwargs)
         self._client = client
 
     def stream(self, system: str, messages, tools) -> Iterator:
