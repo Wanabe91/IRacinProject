@@ -74,6 +74,59 @@ def cmd_reparse(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_engineer(args: argparse.Namespace) -> int:
+    """Разбор сессии инженером по сетапу: досье → диалог с моделью → сохранение.
+
+    Пишущий путь (как и импорт), поэтому сохраняет тред и сообщения — это те же
+    данные, из которых `journal.export` собирает датасет для будущего обучения.
+    Ленивый импорт ИИ-слоя: без этой команды SDK-провайдеры не нужны.
+    """
+    from .ai import config as ai_config, dossier as ai_dossier, engineer, store
+    from .ai.facts import FactsError, SessionFacts
+    from .ai.provider import ProviderError
+
+    cfg = ai_config.load()
+    if cfg is None:
+        print("ИИ-инженер не настроен: создай ai.toml (см. ai.example.toml)", file=sys.stderr)
+        return 2
+    try:
+        provider = ai_config.build_provider(cfg)
+    except ProviderError as exc:
+        print(f"провайдер ИИ недоступен: {exc}", file=sys.stderr)
+        return 2
+
+    conn = db.connect(args.db)
+    try:
+        try:
+            facts = SessionFacts(conn, args.session_id)
+            doss = ai_dossier.build(facts)
+        except FactsError as exc:
+            print(f"не могу разобрать сессию {args.session_id}: {exc}", file=sys.stderr)
+            return 2
+        thread_id = store.create_thread(
+            conn, args.session_id, provider.name, provider.model, doss
+        )
+        final = None
+        for event in engineer.run(
+            provider, facts, ai_dossier.render(doss), args.question, cfg.max_tool_rounds
+        ):
+            if isinstance(event, engineer.Say):
+                print(event.text, end="", flush=True)
+            elif isinstance(event, engineer.ToolInvoked):
+                print(f"\n  · {event.name}({event.arguments})", file=sys.stderr)
+            elif isinstance(event, engineer.Truncated):
+                print(f"\n  · достигнут потолок раундов ({event.rounds})", file=sys.stderr)
+            elif isinstance(event, engineer.Done):
+                final = event
+        print()
+        if final is not None:
+            store.save_messages(conn, thread_id, final.messages)
+        print(f"тред {thread_id} сохранён", file=sys.stderr)
+    finally:
+        conn.close()
+    return 0
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     conn = db.connect(args.db)
     rows = conn.execute(
@@ -143,6 +196,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     stats = sub.add_parser("stats", help="что накоплено в базе")
     stats.set_defaults(func=cmd_stats)
+
+    eng = sub.add_parser("engineer", help="разбор сессии инженером по сетапу (нужен ai.toml)")
+    eng.add_argument("session_id", type=int, help="id сессии (см. дашборд или базу)")
+    eng.add_argument(
+        "-q", "--question", default=None,
+        help="конкретный вопрос инженеру; без него — общий разбор машины",
+    )
+    eng.set_defaults(func=cmd_engineer)
     return parser
 
 
