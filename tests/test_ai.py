@@ -196,7 +196,7 @@ def test_build_provider_openai_compat(monkeypatch):
 def test_build_provider_anthropic_needs_key(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_KEY_TEST", raising=False)
     cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5", api_key_env="ANTHROPIC_KEY_TEST")
-    with pytest.raises(ProviderError, match="ключ"):
+    with pytest.raises(ProviderError, match=r"ключ Anthropic"):
         config.build_provider(cfg)
 
 
