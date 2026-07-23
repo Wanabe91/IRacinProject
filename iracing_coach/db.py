@@ -499,17 +499,25 @@ def check_version(conn: sqlite3.Connection) -> None:
 
 
 def connect(
-    path: str | Path = DEFAULT_DB_PATH, ensure_schema: bool = True
+    path: str | Path = DEFAULT_DB_PATH,
+    ensure_schema: bool = True,
+    *,
+    check_same_thread: bool = True,
 ) -> sqlite3.Connection:
     """Открыть базу, при необходимости создав файл и доведя схему до актуальной.
 
     Читающим потребителям (HTTP-слой) схему трогать незачем: создание и миграции
     берут блокировку записи и мешают импорту работать параллельно. Им нужен
     `check_version` — он только читает.
+
+    `check_same_thread=False` нужен стриминговым ручкам: соединение открывается в
+    одном потоке пула, а генератор `StreamingResponse` крутит его в другом (и даже
+    в разных между итерациями). Обращения строго последовательны — параллельного
+    доступа нет, — поэтому снять проверку безопасно. Обычным путям она остаётся.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if ensure_schema:
