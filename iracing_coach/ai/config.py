@@ -102,12 +102,21 @@ def api_key(config: AiConfig) -> str | None:
 def build_provider(config: AiConfig) -> LlmProvider:
     """Собрать провайдер по конфигу.
 
-    Реальные реализации (Anthropic, OpenAI-совместимый) подключаются следующим
-    милстоуном; сейчас офлайновое ядро тестируется через `FakeProvider`,
-    передаваемый инженеру напрямую. Пока — явный отказ, чтобы вызов «вслепую» не
-    выглядел как настроенный провайдер.
+    `backends` импортируется лениво: без реального запроса к инженеру SDK не
+    нужны, а `api.py` не должен тянуть их транзитивно (Инвариант надстроечности).
     """
-    raise ProviderError(
-        f"провайдер {config.kind!r} ещё не подключён —"
-        " реальные реализации в следующем милстоуне"
-    )
+    if config.kind == "anthropic":
+        from .backends import AnthropicProvider
+        key = api_key(config)
+        if not key:
+            env = config.api_key_env or "(имя переменной не задано в ai.toml)"
+            raise ProviderError(
+                f"ключ Anthropic не найден: задай переменную окружения {env}"
+            )
+        return AnthropicProvider(model=config.model, api_key=key)
+    if config.kind == "openai_compat":
+        from .backends import OpenAICompatProvider
+        return OpenAICompatProvider(
+            model=config.model, api_key=api_key(config), base_url=config.base_url or None
+        )
+    raise ProviderError(f"неизвестный провайдер {config.kind!r}")

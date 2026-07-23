@@ -182,3 +182,26 @@ def test_config_bad_kind_raises(tmp_path):
     with pytest.raises(ProviderError, match="kind"):
         config.load(path)
     assert config.is_configured(path) is False
+
+
+# -- сборка реального провайдера ---------------------------------------------
+
+
+def test_build_provider_openai_compat(monkeypatch):
+    cfg = config.AiConfig(kind="openai_compat", model="local", base_url="http://localhost:11434/v1")
+    provider = config.build_provider(cfg)
+    assert provider.name == "openai_compat" and provider.model == "local"
+
+
+def test_build_provider_anthropic_needs_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_KEY_TEST", raising=False)
+    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5", api_key_env="ANTHROPIC_KEY_TEST")
+    with pytest.raises(ProviderError, match="ключ"):
+        config.build_provider(cfg)
+
+
+def test_build_provider_anthropic_with_key(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_KEY_TEST", "sk-test")
+    cfg = config.AiConfig(kind="anthropic", model="claude-sonnet-5", api_key_env="ANTHROPIC_KEY_TEST")
+    provider = config.build_provider(cfg)
+    assert provider.name == "anthropic" and provider.model == "claude-sonnet-5"
