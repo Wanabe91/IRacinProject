@@ -1,6 +1,6 @@
 [project]
 name = "iracing-coach"
-version = "0.2.0"
+version = "0.3.0"
 description = "Анализатор мастерства водителя для iRacing"
 requires-python = ">=3.14"
 dependencies = [
