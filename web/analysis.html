@@ -432,8 +432,111 @@
 
   .placeholder { font-size: 13px; color: var(--muted); padding: 8px 0; }
 
+  /* ---------- инженер по сетапу ---------- */
+
+  .eng-toggle {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 8px;
+    padding: 6px 14px;
+    cursor: pointer;
+  }
+
+  .eng-toggle:hover { border-color: rgba(255,255,255,.3); color: var(--ink); }
+
+  .eng-body { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+
+  .eng-grid { display: grid; grid-template-columns: 1fr 1.5fr; gap: 18px; align-items: start; }
+
+  .eng-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+
+  .eng-btn {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #ffdada;
+    background: rgba(255,45,45,.16);
+    border: 1px solid rgba(255,45,45,.4);
+    border-radius: 8px;
+    padding: 8px 16px;
+    cursor: pointer;
+  }
+
+  .eng-btn:hover:not(:disabled) { background: rgba(255,45,45,.26); color: #fff; }
+  .eng-btn:disabled { opacity: .45; cursor: default; }
+
+  .eng-btn.secondary {
+    background: rgba(255,255,255,.04);
+    border-color: rgba(255,255,255,.14);
+    color: var(--ink-2);
+  }
+
+  .eng-btn.secondary:hover:not(:disabled) { background: rgba(255,255,255,.08); color: var(--ink); }
+
+  /* Строка активности инструмента: «инженер смотрит: tyre_detail corner=RR». */
+  .eng-activity { font-size: 12px; color: var(--muted); font-style: italic; min-height: 15px; }
+
+  /* pre-wrap: текст модели приходит фрагментами и несёт свои переносы строк. */
+  .eng-answer {
+    white-space: pre-wrap;
+    line-height: 1.5;
+    font-size: 14px;
+    color: var(--ink-2);
+    min-height: 22px;
+  }
+
+  .eng-answer.streaming::after {
+    content: "▍";
+    color: var(--accent);
+    animation: eng-blink 1s steps(1) infinite;
+  }
+
+  @keyframes eng-blink { 50% { opacity: 0; } }
+
+  .eng-err { font-size: 13px; color: var(--bad); }
+
+  .eng-note { font-size: 13px; color: var(--muted); line-height: 1.4; }
+  .eng-note a { color: #ff7a7a; }
+
+  .eng-setup {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 12px;
+    max-height: 340px;
+    overflow-y: auto;
+    font-size: 12px;
+  }
+
+  .eng-setup-key { color: #a8a8a8; }
+  .eng-setup-val { color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .eng-ask { display: flex; gap: 8px; margin-top: 12px; }
+
+  .eng-ask input {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--body);
+    font-size: 14px;
+    color: var(--ink-2);
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 8px;
+    padding: 8px 12px;
+  }
+
+  .eng-ask input:focus-visible { outline: 2px solid rgba(255,255,255,.4); outline-offset: 1px; }
+
   @media (max-width: 900px) {
     .row-2, .row-wide { grid-template-columns: 1fr; }
+    .eng-grid { grid-template-columns: 1fr; }
     .stats { gap: 18px; }
   }
 </style>
@@ -650,6 +753,76 @@
     </div>
   </div>
 
+  <!-- Ряд 5: инженер по сетапу. Привязан к сессии, а не к кругу. Тред заводится
+       по кнопке, не при разворачивании — разбор стоит денег. -->
+  <div class="panel accent">
+    <div class="panel-head" style="margin-bottom:0">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="title-dot"></span>
+        <div class="panel-title lit">Race Engineer</div>
+      </div>
+      <button type="button" class="eng-toggle" @click="toggleEngineer">
+        {{ engineerOpen ? 'Свернуть' : 'Открыть' }}
+      </button>
+    </div>
+
+    <div v-if="engineerOpen" class="eng-body">
+      <div class="eng-grid">
+        <div>
+          <div class="panel-title" style="margin-bottom:8px">Setup</div>
+          <div v-if="setup.length" class="eng-setup">
+            <template v-for="p in setup" :key="p.path">
+              <span class="eng-setup-key">{{ p.path }}</span>
+              <span class="eng-setup-val">{{ p.raw }}</span>
+            </template>
+          </div>
+          <div v-else class="eng-note">
+            Сетап не считан из <code>.ibt</code>. Запусти <code>iracing-coach reparse</code>.
+          </div>
+        </div>
+
+        <div>
+          <div v-if="aiStatus && !aiStatus.configured" class="eng-note">
+            Инженер не подключён. Задай провайдера на <a href="/settings">странице настроек</a>.
+          </div>
+
+          <template v-else-if="aiStatus">
+            <div v-if="aiStatus.kind === 'anthropic' && !aiStatus.key_present" class="eng-err">
+              Ключ ({{ aiStatus.api_key_env || '—' }}) не найден в окружении сервера — разбор не запустится.
+            </div>
+
+            <div class="eng-actions">
+              <button type="button" class="eng-btn" :disabled="engineerBusy" @click="runEngineer">
+                {{ threadId ? 'Пересобрать' : 'Разобрать' }}
+              </button>
+              <span class="panel-note">{{ aiStatus.kind }} · {{ aiStatus.model }}</span>
+            </div>
+
+            <div class="eng-activity">{{ toolActivity }}</div>
+            <div class="eng-answer" :class="{ streaming: engineerRunning }">{{ engineerText }}</div>
+            <div v-if="engineerError" class="eng-err">{{ engineerError }}</div>
+
+            <div v-if="threadId" class="eng-ask">
+              <input
+                v-model="askText"
+                type="text"
+                placeholder="Спросить инженера…"
+                :disabled="engineerRunning"
+                @keyup.enter="askEngineer"
+              >
+              <button
+                type="button"
+                class="eng-btn secondary"
+                :disabled="engineerRunning || !askText.trim()"
+                @click="askEngineer"
+              >Спросить</button>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 <script src="/static/vendor/vue.global.prod.js"></script>
@@ -771,6 +944,148 @@ createApp({
       const result = await optional(get(`/api/laps/${id}/ideal?scope=${scope}`));
       if (seq === idealSeq) ideal.value = result;
     });
+
+    // ---------- инженер по сетапу ----------
+    //
+    // Панель привязана к сессии, а не к кругу. Разворачивание лишь подгружает
+    // статус и сетап (дёшево); сам разбор стоит денег и запускается кнопкой.
+
+    const engineerOpen = ref(false);
+    const aiStatus = ref(null);
+    const setup = ref([]);
+    const threadId = ref(null);
+    const engineerText = ref("");
+    const toolActivity = ref("");
+    const engineerRunning = ref(false);
+    const engineerError = ref("");
+    const askText = ref("");
+
+    // Тот же приём, что и с кругами: номер запроса растёт при смене сессии и на
+    // каждом запуске, и кадры устаревшего треда отбрасываются.
+    let engSeq = 0;
+
+    const engineerBusy = computed(() => engineerRunning.value || aiStatus.value == null);
+
+    async function loadEngineerContext() {
+      const id = sessionId.value;
+      if (id == null) return;
+      const [status, setupResp] = await Promise.all([
+        get("/api/ai/status"),
+        get(`/api/sessions/${id}/setup`),
+      ]);
+      aiStatus.value = status;
+      setup.value = setupResp.setup || [];
+    }
+
+    function toggleEngineer() {
+      engineerOpen.value = !engineerOpen.value;
+      if (engineerOpen.value && aiStatus.value == null) loadEngineerContext();
+    }
+
+    // Сменилась сессия — прежний тред больше не наш: гасим состояние и
+    // отбрасываем возможный текущий стрим.
+    watch(sessionId, () => {
+      engSeq++;
+      threadId.value = null;
+      engineerText.value = "";
+      toolActivity.value = "";
+      engineerError.value = "";
+      engineerRunning.value = false;
+      aiStatus.value = null;
+      setup.value = [];
+      if (engineerOpen.value) loadEngineerContext();
+    });
+
+    /** Одна нагрузка кадра SSE в состояние панели. */
+    function applyFrame(evt) {
+      if (evt.type === "text") {
+        engineerText.value += evt.text;
+      } else if (evt.type === "tool") {
+        const bits = Object.entries(evt.arguments || {}).map(([k, v]) => `${k}=${v}`).join(" ");
+        toolActivity.value = `инженер смотрит: ${evt.name}${bits ? " " + bits : ""}`;
+      } else if (evt.type === "truncated") {
+        toolActivity.value = `достигнут потолок раундов (${evt.rounds})`;
+      } else if (evt.type === "done") {
+        threadId.value = evt.thread_id;
+        toolActivity.value = "";
+        engineerRunning.value = false;
+      } else if (evt.type === "error") {
+        engineerError.value = evt.detail;
+        engineerRunning.value = false;
+      }
+    }
+
+    // Ручки инженера — POST, поэтому EventSource не годится: читаем стрим сами
+    // через fetch + ReadableStream и режем на кадры по пустой строке.
+    async function streamEngineer(url, question, seq) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new ApiError(response.status, body?.detail ?? response.statusText);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep;
+        while ((sep = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          if (seq !== engSeq) return; // тред устарел — молча выходим
+          const line = frame.split("\n").find((l) => l.startsWith("data:"));
+          if (line) applyFrame(JSON.parse(line.slice(5).trim()));
+        }
+      }
+    }
+
+    function engineerFailure(error, seq) {
+      if (seq !== engSeq) return;
+      engineerError.value =
+        error instanceof ApiError
+          ? `ошибка ${error.status}: ${error.message}`
+          : String(error?.message ?? error);
+      engineerRunning.value = false;
+    }
+
+    async function runEngineer() {
+      const id = sessionId.value;
+      if (id == null || engineerRunning.value) return;
+      const seq = ++engSeq;
+      engineerText.value = "";
+      toolActivity.value = "";
+      engineerError.value = "";
+      threadId.value = null;
+      engineerRunning.value = true;
+      try {
+        await streamEngineer(`/api/sessions/${id}/engineer`, "", seq);
+      } catch (error) {
+        engineerFailure(error, seq);
+      }
+    }
+
+    async function askEngineer() {
+      const question = askText.value.trim();
+      if (!question || threadId.value == null || engineerRunning.value) return;
+      const seq = ++engSeq;
+      const tid = threadId.value;
+      engineerText.value += `\n\n> ${question}\n\n`;
+      toolActivity.value = "";
+      engineerError.value = "";
+      askText.value = "";
+      engineerRunning.value = true;
+      try {
+        await streamEngineer(`/api/threads/${tid}/messages`, question, seq);
+      } catch (error) {
+        engineerFailure(error, seq);
+      }
+    }
 
     // ---------- производные значения ----------
 
@@ -939,6 +1254,9 @@ createApp({
       turnRows, turnsPlaceholder, idealSegments, idealSummary, idealGain,
       consistency, topSpeed,
       speedPath, speedRefPath, throttlePath, brakePath, deltaPath, deltaScale,
+      engineerOpen, aiStatus, setup, threadId, engineerText, toolActivity,
+      engineerRunning, engineerError, askText, engineerBusy,
+      toggleEngineer, runEngineer, askEngineer,
       fmtTime, fmtDelta, fmtNum,
     };
   },
