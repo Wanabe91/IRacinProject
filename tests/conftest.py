@@ -38,6 +38,9 @@ DriverInfo:
    CarScreenName: Wrong Car
  - CarIdx: 7
    UserName: Test: Driver "quoted"
+   UserID: 812934
+   IRating: 3420
+   LicString: A 3.15
    CarPath: testcar
    CarScreenName: Test Car GT3
 SessionInfo:
@@ -52,6 +55,20 @@ SplitTimeInfo:
    SectorStartPct: 0.000000
  - SectorNum: 1
    SectorStartPct: 0.500000
+CarSetup:
+ UpdateCount: 1
+ TiresAero:
+  LeftFrontTire:
+   StartingPressure: 137 kPa
+   LastHotPressure: 151 kPa
+   LastTempsOMI: 79C, 84C, 88C
+ Chassis:
+  LeftFront:
+   Camber: -3.5 deg
+   RideHeight: 51 mm
+  Front:
+   CrossWeight: 50.0%
+   ArbSize: Medium
 ...
 """
 

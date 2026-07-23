@@ -41,8 +41,8 @@ _TYPES: dict[int, str] = {
     5: "<f8",  # double
 }
 
-#: Каналы, на которых держится весь анализ. Читать все 283 незачем.
-DEFAULT_CHANNELS: tuple[str, ...] = (
+#: Каналы пилотажа и разметки — на них держится анализ мастерства.
+_DRIVER_CHANNELS: tuple[str, ...] = (
     "SessionTime",
     "SessionNum",
     "Lap",
@@ -69,6 +69,34 @@ DEFAULT_CHANNELS: tuple[str, ...] = (
     "PlayerCarPosition",
     "FuelLevel",
 )
+
+#: Углы машины для поканальных префиксов: левый/правый перёд, левый/правый зад.
+CORNERS: tuple[str, ...] = ("LF", "RF", "LR", "RR")
+
+#: Поканальные суффиксы, на которых работает инженер по сетапу. Раскрываются в
+#: `<угол><суффикс>` (LFtempL, RRshockVel, ...). До подпроекта A проект их не
+#: читал — это ровно те каналы, что отличают разбор машины от разбора пилота.
+_CORNER_SUFFIXES: tuple[str, ...] = (
+    "tempL", "tempM", "tempR",        # температура каркаса по ширине протектора
+    "tempCL", "tempCM", "tempCR",     # температура поверхности за круг
+    "wearL", "wearM", "wearR",        # остаток протектора
+    "pressure", "coldPressure",       # горячее и холодное давление
+    "shockVel", "shockDefl",          # скорость и ход амортизатора
+    "rideHeight",                     # клиренс угла
+    "speed",                          # скорость колеса: блокировки и пробуксовка
+)
+
+#: Поканальные каналы шин и шасси по всем четырём углам.
+SETUP_CHANNELS: tuple[str, ...] = tuple(
+    f"{corner}{suffix}" for corner in CORNERS for suffix in _CORNER_SUFFIXES
+)
+
+#: Условия заезда: сетап всегда «под условия», без них разбор половинчатый.
+ENV_CHANNELS: tuple[str, ...] = ("FuelUsePerHour", "TrackTemp", "AirTemp", "TrackWetness")
+
+#: Всё, что проект читает из .ibt. Отсутствующие в конкретном файле каналы
+#: `read` молча пропускает, поэтому список безопасно держать широким.
+DEFAULT_CHANNELS: tuple[str, ...] = _DRIVER_CHANNELS + SETUP_CHANNELS + ENV_CHANNELS
 
 #: PlayerTrackSurface == 3 означает «на трассе». Остальное — вылет, пит или отсутствие.
 TRACK_SURFACE_ON_TRACK = 3

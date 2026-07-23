@@ -356,6 +356,62 @@ def test_unresolvable_track_aborts_instead_of_dropping_turns(tmp_path):
     conn.close()
 
 
+# -- миграция v2 -> v3 -------------------------------------------------------
+
+
+def test_v2_database_gains_ai_tables(tmp_path):
+    """База формы v2 (без таблиц ИИ-слоя) добирает их шагом до v3.
+
+    Новые таблицы, в отличие от новых колонок, создаются в существующей базе
+    штатно — но только если шаг миграции есть: без него правка одной `SCHEMA`
+    до уже существующей базы не доедет.
+    """
+    path = tmp_path / "v2.db"
+    conn = db.connect(path)  # свежая база уже актуальной формы
+    for table in ("ai_messages", "ai_threads", "setups"):
+        conn.execute(f"DROP TABLE {table}")
+    conn.execute("PRAGMA user_version = 2")  # как будто это база формы v2
+    conn.commit()
+    conn.close()
+
+    conn = db.connect(path)
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    conn.close()
+    assert {"setups", "ai_threads", "ai_messages"} <= tables
+
+
+def test_old_v1_database_reaches_ai_tables(tmp_path):
+    """Полный путь v1 -> v3 тоже создаёт таблицы ИИ-слоя, не только v2 -> v3."""
+    path = make_v1_db(tmp_path / "old.db")
+    db.connect(path).close()
+
+    conn = _raw(path)
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    conn.close()
+    assert {"setups", "ai_threads", "ai_messages"} <= tables
+
+
+# -- миграция v3 -> v4 -------------------------------------------------------
+
+
+def test_old_database_gains_driver_identity_columns(tmp_path):
+    """Полный путь v1 -> v4 добавляет колонки идентичности пилота на sessions."""
+    path = make_v1_db(tmp_path / "old.db")
+    db.connect(path).close()
+
+    conn = _raw(path)
+    columns = db._columns(conn, "sessions")
+    conn.close()
+    assert {"driver_name", "driver_custid", "irating", "license"} <= columns
+
+
 # -- как расхождение видно снаружи -------------------------------------------
 
 
