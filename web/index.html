@@ -98,6 +98,30 @@
   .vignette { background: radial-gradient(120% 120% at 50% 40%, transparent 40%, rgba(0, 0, 0, .7) 100%); }
   .floor { background: linear-gradient(to top, rgba(10, 10, 10, .92) 0%, transparent 45%); }
 
+  /* Навигация — ненавязчиво в углу поверх сцены. */
+  .top-nav {
+    position: absolute;
+    top: 22px;
+    right: 26px;
+    z-index: 3;
+    display: flex;
+    gap: 10px;
+  }
+  .nav-link {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: #9c9c9c;
+    padding: 8px 14px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, .14);
+    background: rgba(255, 255, 255, .04);
+    transition: border-color .2s ease, color .2s ease;
+  }
+  .nav-link:hover { color: #eaeaea; border-color: rgba(255, 255, 255, .4); }
+
   .content {
     position: relative;
     z-index: 2;
@@ -276,6 +300,11 @@
 
   <div class="vignette" aria-hidden="true"></div>
   <div class="floor" aria-hidden="true"></div>
+
+  <nav class="top-nav">
+    <a class="nav-link" href="/profile">Profile</a>
+    <a class="nav-link" href="/settings">Settings</a>
+  </nav>
 
   <div class="content">
 

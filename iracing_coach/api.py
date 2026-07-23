@@ -17,7 +17,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db
+from . import db, profile as profile_mod, settings as app_settings
+from .ai import config as ai_config
+from .ai.provider import ProviderError
 from .metrics import ideal_lap_time, per_turn_delta
 from .traces import read_trace
 from .turns import Turn
@@ -418,6 +420,154 @@ def lap_ideal(lap_id: int, scope: str = "all") -> dict:
             for seg in segments
         ],
     }
+
+
+# -- настройки ---------------------------------------------------------------
+#
+# Настройки не трогают БД (только ai.toml и data/settings.json), поэтому `_conn`
+# и проверка версии схемы здесь не нужны: страница настроек обязана открываться
+# даже на устаревшей базе — чинить-то её и приходят.
+
+_PROVIDER_KINDS = ("anthropic", "openai_compat")
+
+
+class ProviderSettings(BaseModel):
+    """Провайдер LLM. Ключ не принимаем и не храним — только имя env-переменной."""
+
+    kind: str
+    model: str
+    api_key_env: str = ""
+    base_url: str = ""
+    max_tool_rounds: int = 8
+
+
+class AppSettingsBody(BaseModel):
+    """Пути и предпочтения дашборда. Пустые пути допустимы (значит «дефолт»)."""
+
+    telemetry_dir: str = ""
+    setups_dir: str = ""
+    iracing_install: str = ""
+    default_ideal_scope: str = "all"
+    auto_analyse: bool = True
+
+
+def _provider_view() -> dict:
+    """Текущий провайдер для страницы. Кривой ai.toml — не 500, а поле error."""
+    try:
+        cfg = ai_config.load()
+    except ProviderError as exc:
+        return {"configured": False, "error": str(exc), "kind": "anthropic",
+                "model": "", "api_key_env": "", "base_url": "",
+                "max_tool_rounds": 8, "key_present": False}
+    if cfg is None:
+        return {"configured": False, "kind": "anthropic", "model": "",
+                "api_key_env": "", "base_url": "", "max_tool_rounds": 8,
+                "key_present": False}
+    return {
+        "configured": True,
+        "kind": cfg.kind,
+        "model": cfg.model,
+        "api_key_env": cfg.api_key_env,
+        "base_url": cfg.base_url,
+        "max_tool_rounds": cfg.max_tool_rounds,
+        # Есть ли ключ в окружении сервера — показываем факт, не значение.
+        "key_present": bool(ai_config.api_key(cfg)),
+    }
+
+
+@app.get("/api/settings")
+def get_settings() -> dict:
+    """Всё для страницы настроек: провайдер, пути, их валидность."""
+    settings = app_settings.load()
+    return {
+        "provider_kinds": list(_PROVIDER_KINDS),
+        "provider": _provider_view(),
+        "app": {
+            "telemetry_dir": settings.telemetry_dir,
+            "setups_dir": settings.setups_dir,
+            "iracing_install": settings.iracing_install,
+            "default_ideal_scope": settings.default_ideal_scope,
+            "auto_analyse": settings.auto_analyse,
+        },
+        "telemetry_default": str(app_settings.DEFAULT_TELEMETRY_DIR),
+        "telemetry_valid": app_settings.validate_dir(
+            settings.telemetry_dir or str(app_settings.DEFAULT_TELEMETRY_DIR)
+        ),
+    }
+
+
+@app.put("/api/settings/provider")
+def save_provider(body: ProviderSettings) -> dict:
+    """Записать ai.toml. Отклоняем неизвестный провайдер и пустую модель."""
+    if body.kind not in _PROVIDER_KINDS:
+        raise HTTPException(422, f"kind должен быть одним из {_PROVIDER_KINDS}")
+    if not body.model.strip():
+        raise HTTPException(422, "model не может быть пустым")
+    if body.max_tool_rounds < 1:
+        raise HTTPException(422, "max_tool_rounds должен быть не меньше 1")
+
+    cfg = ai_config.AiConfig(
+        kind=body.kind,
+        model=body.model.strip(),
+        api_key_env=body.api_key_env.strip(),
+        base_url=body.base_url.strip(),
+        max_tool_rounds=body.max_tool_rounds,
+    )
+    ai_config.write(cfg)
+    return {"saved": True, "key_present": bool(ai_config.api_key(cfg))}
+
+
+@app.put("/api/settings/app")
+def save_app_settings(body: AppSettingsBody) -> dict:
+    """Записать пути и предпочтения в data/settings.json."""
+    if body.default_ideal_scope not in ("all", "session"):
+        raise HTTPException(422, "default_ideal_scope должен быть all или session")
+    settings = app_settings.AppSettings(
+        telemetry_dir=body.telemetry_dir.strip(),
+        setups_dir=body.setups_dir.strip(),
+        iracing_install=body.iracing_install.strip(),
+        default_ideal_scope=body.default_ideal_scope,
+        auto_analyse=body.auto_analyse,
+    )
+    app_settings.save(settings)
+    return {
+        "saved": True,
+        "telemetry_valid": app_settings.validate_dir(
+            settings.telemetry_dir or str(app_settings.DEFAULT_TELEMETRY_DIR)
+        ),
+    }
+
+
+@app.get("/api/settings/validate")
+def validate_path(path: str) -> dict:
+    """Живая проверка пути для UI: существует ли папка и сколько в ней .ibt."""
+    return app_settings.validate_dir(path)
+
+
+@app.get("/settings")
+def settings_page() -> FileResponse:
+    """Страница настроек: провайдер, пути, предпочтения."""
+    return FileResponse(WEB_DIR / "settings.html")
+
+
+# -- профиль пилота ----------------------------------------------------------
+
+
+@app.get("/api/profile")
+def get_profile() -> dict:
+    """Сводка профиля: идентичность, фавориты, скилл-оси, личные рекорды.
+
+    Всё выводится из накопленной базы; идентичность приходит из .ibt при импорте
+    (для старых сессий её добавит `reparse`).
+    """
+    with _conn() as conn:
+        return profile_mod.build(conn)
+
+
+@app.get("/profile")
+def profile_page() -> FileResponse:
+    """Страница профиля пилота."""
+    return FileResponse(WEB_DIR / "profile.html")
 
 
 @app.get("/")

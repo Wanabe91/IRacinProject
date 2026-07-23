@@ -7,9 +7,8 @@ import sys
 from pathlib import Path
 
 from . import db, ingest
+from . import settings as app_settings
 from .traces import DEFAULT_TRACE_DIR
-
-DEFAULT_TELEMETRY_DIR = Path.home() / "Documents" / "iRacing" / "telemetry"
 
 
 def _use_utf8() -> None:
@@ -21,7 +20,9 @@ def _use_utf8() -> None:
 
 def cmd_import(args: argparse.Namespace) -> int:
     conn = db.connect(args.db)
-    source = Path(args.path)
+    # Без явного пути берём папку телеметрии из настроек (её задаёт страница
+    # настроек), а не только зашитый домашний путь.
+    source = Path(args.path) if args.path else app_settings.telemetry_dir()
     results = (
         [ingest.import_file(conn, source, args.traces)]
         if source.is_file()
@@ -51,6 +52,24 @@ def cmd_analyse(args: argparse.Namespace) -> int:
     conn = db.connect(args.db)
     stats = ingest.analyse(conn)
     print(f"трасс {stats['tracks']}, кругов {stats['laps']}, подсказок {stats['findings']}")
+    conn.close()
+    return 0
+
+
+def cmd_reparse(args: argparse.Namespace) -> int:
+    conn = db.connect(args.db)
+    results = ingest.reparse(conn, args.traces)
+    for result in results:
+        mark = "." if result.skipped else "+"
+        detail = (
+            result.reason
+            if result.skipped
+            else f"сетап {result.setup_params}, трассировок {result.traces_rewritten}"
+        )
+        print(f" {mark} {result.path.name:<46} {detail}")
+    done = [r for r in results if not r.skipped]
+    skipped = [r for r in results if r.skipped]
+    print(f"\nперечитано сессий: {len(done)}, пропущено: {len(skipped)}")
     conn.close()
     return 0
 
@@ -107,7 +126,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     importer = sub.add_parser("import", help="импортировать .ibt (файл или папку)")
-    importer.add_argument("path", nargs="?", default=str(DEFAULT_TELEMETRY_DIR))
+    # Без аргумента путь берётся из настроек (папка телеметрии), см. cmd_import.
+    importer.add_argument("path", nargs="?", default=None)
     importer.add_argument(
         "--force-analyse", action="store_true", help="пересчитать анализ даже без новых файлов"
     )
@@ -115,6 +135,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     analyser = sub.add_parser("analyse", help="пересчитать повороты, эталоны и подсказки")
     analyser.set_defaults(func=cmd_analyse)
+
+    reparser = sub.add_parser(
+        "reparse", help="перечитать .ibt сессий: сетап и трассировки с новыми каналами"
+    )
+    reparser.set_defaults(func=cmd_reparse)
 
     stats = sub.add_parser("stats", help="что накоплено в базе")
     stats.set_defaults(func=cmd_stats)
