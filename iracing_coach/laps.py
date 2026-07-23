@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .ibt import TRACK_SURFACE_ON_TRACK
+from .ibt import SETUP_CHANNELS, TRACK_SURFACE_ON_TRACK
 
 #: Число точек в сетке круга.
 GRID_POINTS = 1000
@@ -36,8 +36,8 @@ _CONTEXT_SECONDS = 2.0
 #: Доля дистанции, отделяющая «конец предыдущего круга» от «начала текущего».
 _LAP_MIDPOINT = 0.5
 
-#: Каналы, попадающие в сохранённую трассировку круга.
-TRACE_CHANNELS: tuple[str, ...] = (
+#: Каналы пилотажа в сохранённой трассировке круга.
+_DRIVER_TRACE_CHANNELS: tuple[str, ...] = (
     "Speed",
     "Throttle",
     "Brake",
@@ -51,6 +51,18 @@ TRACE_CHANNELS: tuple[str, ...] = (
     "FuelLevel",
     "BrakeABSactive",
     "PlayerTrackSurface",
+)
+
+#: Условия заезда в трассировке: почти постоянны за круг, но нужны инженеру как
+#: контекст, и удобнее читать их из той же трассировки, что и остальное.
+_ENV_TRACE_CHANNELS: tuple[str, ...] = ("TrackTemp", "AirTemp", "TrackWetness")
+
+#: Каналы, попадающие в сохранённую трассировку круга. Поканальные каналы шин и
+#: шасси (`SETUP_CHANNELS`) кладутся сюда для метрик инженера; в старых сессиях
+#: их нет, пока не прогнан `reparse`, а в файле без них `resample_lap` их
+#: молча пропустит.
+TRACE_CHANNELS: tuple[str, ...] = (
+    _DRIVER_TRACE_CHANNELS + SETUP_CHANNELS + _ENV_TRACE_CHANNELS
 )
 
 

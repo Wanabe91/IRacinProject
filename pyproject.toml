@@ -1,6 +1,6 @@
 [project]
 name = "iracing-coach"
-version = "0.2.0"
+version = "0.3.0"
 description = "Анализатор мастерства водителя для iRacing"
 requires-python = ">=3.14"
 dependencies = [
@@ -10,7 +10,10 @@ dependencies = [
     "pyarrow>=25.0.0",
     "pytest>=9.1.1",
     "scipy>=1.18.0",
+    "anthropic>=0.69.0",
+    "openai>=1.60.0",
     "uvicorn>=0.51.0",
+    "keyring>=25.0.0",
 ]
 
 [project.scripts]

@@ -16,8 +16,10 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
+
+from .setup import SetupParam
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
@@ -44,7 +46,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     session_type  TEXT NOT NULL DEFAULT '',
     started_at    TEXT NOT NULL DEFAULT '',
     tick_rate     INTEGER NOT NULL DEFAULT 60,
-    imported_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    imported_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Идентичность пилота (v4). В конце таблицы намеренно: миграция добавляет их
+    -- через ALTER TABLE ADD COLUMN, а он дописывает колонки в хвост — свежая
+    -- база и мигрированная обязаны совпасть по форме (test_old_database...).
+    driver_name   TEXT NOT NULL DEFAULT '',
+    driver_custid INTEGER NOT NULL DEFAULT 0,
+    irating       INTEGER NOT NULL DEFAULT 0,
+    license       TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS laps (
@@ -123,9 +132,41 @@ CREATE TABLE IF NOT EXISTS findings (
     message       TEXT NOT NULL
 );
 
+-- Сетап машины сессии плоскими путями (Chassis.LeftFront.Camber). `raw` рядом с
+-- `value` намеренно: пилоту показываем ровно ту строку, что в гараже.
+CREATE TABLE IF NOT EXISTS setups (
+    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    path          TEXT NOT NULL,
+    raw           TEXT NOT NULL,
+    value         REAL,
+    unit          TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, path)
+) WITHOUT ROWID;
+
+-- Тред разбора инженера. `dossier` — JSON ровно в том виде, что видела модель:
+-- журнал для будущего обучения собирается именно отсюда.
+CREATE TABLE IF NOT EXISTS ai_threads (
+    id            INTEGER PRIMARY KEY,
+    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    provider      TEXT NOT NULL DEFAULT '',
+    model         TEXT NOT NULL DEFAULT '',
+    dossier       TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ai_messages (
+    id            INTEGER PRIMARY KEY,
+    thread_id     INTEGER NOT NULL REFERENCES ai_threads(id) ON DELETE CASCADE,
+    role          TEXT NOT NULL,
+    content       TEXT NOT NULL,
+    tool_name     TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_laps_session ON laps(session_id);
 CREATE INDEX IF NOT EXISTS idx_findings_lap ON findings(lap_id);
 CREATE INDEX IF NOT EXISTS idx_turn_metrics_lap ON turn_metrics(lap_id);
+CREATE INDEX IF NOT EXISTS idx_ai_messages_thread ON ai_messages(thread_id);
 """
 
 DEFAULT_DB_PATH = Path("data/iracing.db")
@@ -139,7 +180,7 @@ DEFAULT_DB_PATH = Path("data/iracing.db")
 # Поэтому форма схемы пронумерована, номер лежит в самом файле базы
 # (`PRAGMA user_version`), а расхождение — явная ошибка, а не пустой ответ.
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 """Форма схемы, которую ждёт этот код."""
 
 BASELINE_VERSION = 1
@@ -279,8 +320,78 @@ def _turns_to_car_scope(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE turn_notes__v2 RENAME TO turn_notes")
 
 
+# Форма таблиц ИИ-слоя на версии 3. Снимок скопирован, а не собран из `SCHEMA`
+# по той же причине, что и `_TURNS_V2`: шаг описывает переход к зафиксированной
+# форме, и следующая правка `SCHEMA` не должна задним числом менять его смысл.
+_AI_TABLES_V3 = """
+CREATE TABLE IF NOT EXISTS setups (
+    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    path          TEXT NOT NULL,
+    raw           TEXT NOT NULL,
+    value         REAL,
+    unit          TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, path)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS ai_threads (
+    id            INTEGER PRIMARY KEY,
+    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    provider      TEXT NOT NULL DEFAULT '',
+    model         TEXT NOT NULL DEFAULT '',
+    dossier       TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ai_messages (
+    id            INTEGER PRIMARY KEY,
+    thread_id     INTEGER NOT NULL REFERENCES ai_threads(id) ON DELETE CASCADE,
+    role          TEXT NOT NULL,
+    content       TEXT NOT NULL,
+    tool_name     TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_messages_thread ON ai_messages(thread_id);
+"""
+
+
+def _add_ai_tables(conn: sqlite3.Connection) -> None:
+    """v2 -> v3: таблицы ИИ-слоя (сетап, треды, сообщения).
+
+    Новые *таблицы*, в отличие от новых колонок, в существующей базе создаются
+    штатно: `CREATE TABLE IF NOT EXISTS` отработает и ничего не перестраивает.
+    Данные не трогаются — таблицы просто добавляются пустыми.
+    """
+    conn.executescript(_AI_TABLES_V3)
+
+
+# Колонки идентичности пилота, добавляемые к sessions на версии 4.
+_SESSION_IDENTITY_COLUMNS = (
+    ("driver_name", "TEXT NOT NULL DEFAULT ''"),
+    ("driver_custid", "INTEGER NOT NULL DEFAULT 0"),
+    ("irating", "INTEGER NOT NULL DEFAULT 0"),
+    ("license", "TEXT NOT NULL DEFAULT ''"),
+)
+
+
+def _add_driver_identity(conn: sqlite3.Connection) -> None:
+    """v3 -> v4: идентичность пилота на sessions (имя, cust id, iRating, лицензия).
+
+    Добавление колонки — как раз тот случай, где `ALTER TABLE ADD COLUMN`
+    достаточно и перестройка таблицы не нужна: колонки nullable с дефолтом,
+    ссылок на sessions это не касается. Существующие сессии получают пустые
+    значения; заполнит их `reparse`, перечитав .ibt.
+    """
+    have = _columns(conn, "sessions")
+    for name, decl in _SESSION_IDENTITY_COLUMNS:
+        if name not in have:
+            conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {decl}")
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (2, "разметка поворотов на связку трасса+машина", _turns_to_car_scope),
+    (3, "таблицы ИИ-слоя: setups, ai_threads, ai_messages", _add_ai_tables),
+    (4, "идентичность пилота на sessions", _add_driver_identity),
 )
 """Шаги «до какой версии» -> «что сделать», по возрастанию версии.
 
@@ -388,17 +499,25 @@ def check_version(conn: sqlite3.Connection) -> None:
 
 
 def connect(
-    path: str | Path = DEFAULT_DB_PATH, ensure_schema: bool = True
+    path: str | Path = DEFAULT_DB_PATH,
+    ensure_schema: bool = True,
+    *,
+    check_same_thread: bool = True,
 ) -> sqlite3.Connection:
     """Открыть базу, при необходимости создав файл и доведя схему до актуальной.
 
     Читающим потребителям (HTTP-слой) схему трогать незачем: создание и миграции
     берут блокировку записи и мешают импорту работать параллельно. Им нужен
     `check_version` — он только читает.
+
+    `check_same_thread=False` нужен стриминговым ручкам: соединение открывается в
+    одном потоке пула, а генератор `StreamingResponse` крутит его в другом (и даже
+    в разных между итерациями). Обращения строго последовательны — параллельного
+    доступа нет, — поэтому снять проверку безопасно. Обычным путям она остаётся.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if ensure_schema:
@@ -456,3 +575,22 @@ def store_turn_metrics(
         "INSERT OR REPLACE INTO turn_metrics (lap_id, turn_id, key, value) VALUES (?, ?, ?, ?)",
         [(lap_id, turn_id, key, float(value)) for key, value in metrics.items()],
     )
+
+
+def store_setup(
+    conn: sqlite3.Connection, session_id: int, params: Iterable[SetupParam]
+) -> int:
+    """Записать сетап сессии, заменив прежний целиком.
+
+    Сетап сессии неизменен, но `reparse` перечитывает файл заново — поэтому
+    сначала чистим, чтобы исчезнувший параметр не остался висеть от прошлого
+    разбора. Возвращает число записанных параметров.
+    """
+    conn.execute("DELETE FROM setups WHERE session_id = ?", (session_id,))
+    rows = [(session_id, p.path, p.raw, p.value, p.unit) for p in params]
+    conn.executemany(
+        "INSERT OR REPLACE INTO setups (session_id, path, raw, value, unit)"
+        " VALUES (?, ?, ?, ?, ?)",
+        rows,
+    )
+    return len(rows)

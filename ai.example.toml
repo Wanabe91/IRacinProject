@@ -1,0 +1,14 @@
+# Настройки ИИ-инженера по сетапу. Скопируй в ai.toml и поправь под себя.
+# Файл ai.toml в .gitignore. Ключ здесь не хранится — он вводится и хранится
+# через страницу настроек (OS credential store), не в этом файле.
+
+kind = "anthropic"            # anthropic | openai_compat
+model = "claude-sonnet-5"
+
+# Для openai_compat (локальная модель, сторонний эндпоинт):
+# kind = "openai_compat"
+# model = "llama-3.3-70b"
+# base_url = "http://localhost:11434/v1"
+
+# Потолок раундов вызова инструментов за один ответ.
+max_tool_rounds = 8

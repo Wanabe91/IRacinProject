@@ -25,6 +25,12 @@ class SessionInfo:
     car_path: str
     car_screen_name: str
     driver_car_idx: int
+    #: Идентичность пилота из блока Drivers его же CarIdx. Пустые/нулевые
+    #: значения — поля в файле нет (старая запись, приватный профиль).
+    driver_name: str = ""
+    driver_custid: int = 0
+    irating: int = 0
+    license: str = ""
     sessions: dict[int, str] = field(default_factory=dict)
     sector_start_pcts: tuple[float, ...] = ()
 
@@ -60,11 +66,18 @@ def _drivers_block(text: str) -> str:
     return rest[: end.start()] if end else rest
 
 
-def _player_car(text: str, driver_car_idx: int) -> tuple[str, str]:
-    """Машина игрока, а не первая попавшаяся.
+#: Что достаём из записи пилота: машина плюс идентичность.
+_PlayerEntry = tuple[str, str, str, int, int, str]
 
-    В ростере до сотни пилотов, поэтому берём запись с CarIdx == DriverCarIdx.
+
+def _player_entry(text: str, driver_car_idx: int) -> _PlayerEntry:
+    """Запись игрока целиком, а не первая попавшаяся.
+
+    В ростере до сотни пилотов, поэтому берём запись с CarIdx == DriverCarIdx и
+    вытаскиваем из неё машину и идентичность (имя, cust id, iRating, лицензия).
+    Отсутствующие поля получают пустые значения — файл мог их не нести.
     """
+    empty: _PlayerEntry = ("unknown", "Unknown car", "", 0, 0, "")
     block = _drivers_block(text)
     entries = list(re.finditer(r"^\s*-\s*CarIdx:\s*(\d+)\s*$", block, re.M))
     for i, m in enumerate(entries):
@@ -75,8 +88,12 @@ def _player_car(text: str, driver_car_idx: int) -> tuple[str, str]:
         return (
             _scalar(chunk, "CarPath") or "unknown",
             _scalar(chunk, "CarScreenName") or "Unknown car",
+            _scalar(chunk, "UserName") or "",
+            int(_number(chunk, "UserID") or 0),
+            int(_number(chunk, "IRating") or 0),
+            _scalar(chunk, "LicString") or "",
         )
-    return "unknown", "Unknown car"
+    return empty
 
 
 def _sessions(text: str) -> dict[int, str]:
@@ -90,7 +107,9 @@ def _sessions(text: str) -> dict[int, str]:
 def parse(text: str) -> SessionInfo:
     """Разобрать session info в структуру. Отсутствующие поля получают заглушки."""
     driver_car_idx = int(_number(text, "DriverCarIdx") or 0)
-    car_path, car_screen_name = _player_car(text, driver_car_idx)
+    car_path, car_screen_name, driver_name, driver_custid, irating, license = _player_entry(
+        text, driver_car_idx
+    )
 
     length_km = _number(text, "TrackLength") or 0.0
     # Блок тянется до следующего ключа нулевого отступа либо до конца документа:
@@ -109,6 +128,10 @@ def parse(text: str) -> SessionInfo:
         car_path=car_path,
         car_screen_name=car_screen_name,
         driver_car_idx=driver_car_idx,
+        driver_name=driver_name,
+        driver_custid=driver_custid,
+        irating=irating,
+        license=license,
         sessions=_sessions(text),
         sector_start_pcts=sectors,
     )

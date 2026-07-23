@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from iracing_coach.ai import config as ai_config
+
 _TYPE_CODES = {
     np.dtype("bool"): 1,
     np.dtype("int32"): 2,
@@ -38,6 +40,9 @@ DriverInfo:
    CarScreenName: Wrong Car
  - CarIdx: 7
    UserName: Test: Driver "quoted"
+   UserID: 812934
+   IRating: 3420
+   LicString: A 3.15
    CarPath: testcar
    CarScreenName: Test Car GT3
 SessionInfo:
@@ -52,6 +57,20 @@ SplitTimeInfo:
    SectorStartPct: 0.000000
  - SectorNum: 1
    SectorStartPct: 0.500000
+CarSetup:
+ UpdateCount: 1
+ TiresAero:
+  LeftFrontTire:
+   StartingPressure: 137 kPa
+   LastHotPressure: 151 kPa
+   LastTempsOMI: 79C, 84C, 88C
+ Chassis:
+  LeftFront:
+   Camber: -3.5 deg
+   RideHeight: 51 mm
+  Front:
+   CrossWeight: 50.0%
+   ArbSize: Medium
 ...
 """
 
@@ -172,3 +191,25 @@ requires_real_telemetry = pytest.mark.skipif(
     not TELEMETRY_DIR.exists() or not any(TELEMETRY_DIR.glob("*.ibt")),
     reason="нет реальной телеметрии в Documents/iRacing/telemetry",
 )
+
+
+@pytest.fixture
+def fake_keyring(monkeypatch):
+    """OS credential store подменяется словарём в памяти — сеть/ОС не нужны."""
+    store: dict[tuple[str, str], str] = {}
+
+    def fake_set(service, username, password):
+        store[(service, username)] = password
+
+    def fake_get(service, username):
+        return store.get((service, username))
+
+    def fake_delete(service, username):
+        if (service, username) not in store:
+            raise ai_config.PasswordDeleteError("not found")
+        del store[(service, username)]
+
+    monkeypatch.setattr(ai_config.keyring, "set_password", fake_set)
+    monkeypatch.setattr(ai_config.keyring, "get_password", fake_get)
+    monkeypatch.setattr(ai_config.keyring, "delete_password", fake_delete)
+    return store

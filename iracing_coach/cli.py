@@ -7,9 +7,8 @@ import sys
 from pathlib import Path
 
 from . import db, ingest
+from . import settings as app_settings
 from .traces import DEFAULT_TRACE_DIR
-
-DEFAULT_TELEMETRY_DIR = Path.home() / "Documents" / "iRacing" / "telemetry"
 
 
 def _use_utf8() -> None:
@@ -21,7 +20,9 @@ def _use_utf8() -> None:
 
 def cmd_import(args: argparse.Namespace) -> int:
     conn = db.connect(args.db)
-    source = Path(args.path)
+    # Без явного пути берём папку телеметрии из настроек (её задаёт страница
+    # настроек), а не только зашитый домашний путь.
+    source = Path(args.path) if args.path else app_settings.telemetry_dir()
     results = (
         [ingest.import_file(conn, source, args.traces)]
         if source.is_file()
@@ -52,6 +53,77 @@ def cmd_analyse(args: argparse.Namespace) -> int:
     stats = ingest.analyse(conn)
     print(f"трасс {stats['tracks']}, кругов {stats['laps']}, подсказок {stats['findings']}")
     conn.close()
+    return 0
+
+
+def cmd_reparse(args: argparse.Namespace) -> int:
+    conn = db.connect(args.db)
+    results = ingest.reparse(conn, args.traces)
+    for result in results:
+        mark = "." if result.skipped else "+"
+        detail = (
+            result.reason
+            if result.skipped
+            else f"сетап {result.setup_params}, трассировок {result.traces_rewritten}"
+        )
+        print(f" {mark} {result.path.name:<46} {detail}")
+    done = [r for r in results if not r.skipped]
+    skipped = [r for r in results if r.skipped]
+    print(f"\nперечитано сессий: {len(done)}, пропущено: {len(skipped)}")
+    conn.close()
+    return 0
+
+
+def cmd_engineer(args: argparse.Namespace) -> int:
+    """Разбор сессии инженером по сетапу: досье → диалог с моделью → сохранение.
+
+    Пишущий путь (как и импорт), поэтому сохраняет тред и сообщения — это те же
+    данные, из которых `journal.export` собирает датасет для будущего обучения.
+    Ленивый импорт ИИ-слоя: без этой команды SDK-провайдеры не нужны.
+    """
+    from .ai import config as ai_config, dossier as ai_dossier, engineer, store
+    from .ai.facts import FactsError, SessionFacts
+    from .ai.provider import ProviderError
+
+    cfg = ai_config.load()
+    if cfg is None:
+        print("ИИ-инженер не настроен: создай ai.toml (см. ai.example.toml)", file=sys.stderr)
+        return 2
+    try:
+        provider = ai_config.build_provider(cfg)
+    except ProviderError as exc:
+        print(f"провайдер ИИ недоступен: {exc}", file=sys.stderr)
+        return 2
+
+    conn = db.connect(args.db)
+    try:
+        try:
+            facts = SessionFacts(conn, args.session_id)
+            doss = ai_dossier.build(facts)
+        except FactsError as exc:
+            print(f"не могу разобрать сессию {args.session_id}: {exc}", file=sys.stderr)
+            return 2
+        thread_id = store.create_thread(
+            conn, args.session_id, provider.name, provider.model, doss
+        )
+        final = None
+        for event in engineer.run(
+            provider, facts, ai_dossier.render(doss), args.question, cfg.max_tool_rounds
+        ):
+            if isinstance(event, engineer.Say):
+                print(event.text, end="", flush=True)
+            elif isinstance(event, engineer.ToolInvoked):
+                print(f"\n  · {event.name}({event.arguments})", file=sys.stderr)
+            elif isinstance(event, engineer.Truncated):
+                print(f"\n  · достигнут потолок раундов ({event.rounds})", file=sys.stderr)
+            elif isinstance(event, engineer.Done):
+                final = event
+        print()
+        if final is not None:
+            store.save_messages(conn, thread_id, final.messages)
+        print(f"тред {thread_id} сохранён", file=sys.stderr)
+    finally:
+        conn.close()
     return 0
 
 
@@ -107,7 +179,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     importer = sub.add_parser("import", help="импортировать .ibt (файл или папку)")
-    importer.add_argument("path", nargs="?", default=str(DEFAULT_TELEMETRY_DIR))
+    # Без аргумента путь берётся из настроек (папка телеметрии), см. cmd_import.
+    importer.add_argument("path", nargs="?", default=None)
     importer.add_argument(
         "--force-analyse", action="store_true", help="пересчитать анализ даже без новых файлов"
     )
@@ -116,8 +189,21 @@ def build_parser() -> argparse.ArgumentParser:
     analyser = sub.add_parser("analyse", help="пересчитать повороты, эталоны и подсказки")
     analyser.set_defaults(func=cmd_analyse)
 
+    reparser = sub.add_parser(
+        "reparse", help="перечитать .ibt сессий: сетап и трассировки с новыми каналами"
+    )
+    reparser.set_defaults(func=cmd_reparse)
+
     stats = sub.add_parser("stats", help="что накоплено в базе")
     stats.set_defaults(func=cmd_stats)
+
+    eng = sub.add_parser("engineer", help="разбор сессии инженером по сетапу (нужен ai.toml)")
+    eng.add_argument("session_id", type=int, help="id сессии (см. дашборд или базу)")
+    eng.add_argument(
+        "-q", "--question", default=None,
+        help="конкретный вопрос инженеру; без него — общий разбор машины",
+    )
+    eng.set_defaults(func=cmd_engineer)
     return parser
 
 

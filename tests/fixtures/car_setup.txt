@@ -1,0 +1,74 @@
+---
+CarSetup:
+ UpdateCount: 2
+ TiresAero:
+  LeftFrontTire:
+   StartingPressure: 137 kPa
+   LastHotPressure: 151 kPa
+   LastTempsOMI: 79C, 84C, 88C
+   TreadRemaining: 99%, 98%, 97%
+  LeftRearTire:
+   StartingPressure: 137 kPa
+   LastHotPressure: 155 kPa
+   LastTempsOMI: 81C, 85C, 89C
+   TreadRemaining: 99%, 98%, 98%
+  RightFrontTire:
+   StartingPressure: 137 kPa
+   LastHotPressure: 150 kPa
+   LastTempsIMO: 88C, 84C, 79C
+   TreadRemaining: 97%, 98%, 99%
+  RightRearTire:
+   StartingPressure: 137 kPa
+   LastHotPressure: 154 kPa
+   LastTempsIMO: 89C, 85C, 81C
+   TreadRemaining: 98%, 98%, 99%
+  AeroBalanceCalc:
+   FrontRhAtSpeed: 50 mm
+   RearRhAtSpeed: 60 mm
+   WingSetting: 6
+   FrontDownforce: 47.2%
+ Chassis:
+  Front:
+   ArbSize: Medium
+   ArbBlades: 3
+   ToeIn: -0.05 deg
+   CrossWeight: 50.0%
+   BrakePads: Medium
+   FuelLevel: 60 L
+  LeftFront:
+   CornerWeight: 2850 N
+   RideHeight: 51 mm
+   SpringPerchOffset: 145 mm
+   SpringRate: 175 N/mm
+   Camber: -3.5 deg
+  RightFront:
+   CornerWeight: 2850 N
+   RideHeight: 51 mm
+   SpringPerchOffset: 145 mm
+   SpringRate: 175 N/mm
+   Camber: -3.5 deg
+  LeftRear:
+   CornerWeight: 3200 N
+   RideHeight: 60 mm
+   SpringPerchOffset: 150 mm
+   SpringRate: 160 N/mm
+   Camber: -2.8 deg
+   ToeIn: +0.10 deg
+  RightRear:
+   CornerWeight: 3200 N
+   RideHeight: 60 mm
+   SpringPerchOffset: 150 mm
+   SpringRate: 160 N/mm
+   Camber: -2.8 deg
+   ToeIn: +0.10 deg
+  GearsDifferential:
+   GearStack: Std
+   DiffPreload: 60 Nm
+  Rear:
+   ArbSize: Soft
+   RearWingAngle: 8 deg
+   TractionControl: 5
+   ThrottleShape: 3
+DriverInfo:
+ DriverCarIdx: 0
+...

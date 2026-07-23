@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iRacing Coach — Settings</title>
+<!--
+  Страница настроек, свёрстанная по макету Claude Design (Settings.dc.html).
+  Провайдер пишется в ai.toml (ai/config.py), пути и предпочтения — в
+  data/settings.json (settings.py). Ассеты абсолютные (/static/...): страница
+  отдаётся отдельным маршрутом /settings, а не из web/ по относительному пути.
+
+  Ключ API вводится здесь и хранится в OS credential store (Windows Credential
+  Manager через библиотеку keyring), не в файле проекта. Поле никогда не
+  предзаполняется сохранённым значением — сервер отдаёт только факт
+  key_present, не сам ключ.
+-->
+<link rel="stylesheet" href="/static/fonts.css">
+<style>
+  :root {
+    --bg: #0a0a0a;
+    --ink: #e8e8e8;
+    --ink-dim: #8a8a8a;
+    --accent: #ff2d2d;
+    --accent-soft: #ff7a7a;
+    --ok: #8fd89a;
+    --ok-soft: #a9cfb0;
+    --display: 'Rajdhani', 'Segoe UI Semibold', sans-serif;
+    --body: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+    --field-bg: rgba(255, 255, 255, .03);
+    --field-border: rgba(255, 255, 255, .14);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    font-family: var(--body);
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  a { color: #c9c9c9; text-decoration: none; }
+  a:hover { color: #eaeaea; }
+
+  input, select {
+    font-family: var(--body);
+    width: 100%;
+    padding: 11px 13px;
+    border-radius: 9px;
+    background: var(--field-bg);
+    border: 1px solid var(--field-border);
+    color: var(--ink);
+    font-size: 14px;
+  }
+  input:focus, select:focus { outline: none; border-color: rgba(255, 255, 255, .4); }
+  input::placeholder { color: #6a6a6a; }
+  select option { background: #141414; }
+
+  .wrap {
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* верхняя панель */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .02));
+    border: 1px solid rgba(255, 255, 255, .09);
+  }
+
+  .topbar-left { display: flex; align-items: center; gap: 22px; }
+
+  .back {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 2px;
+    color: #9c9c9c;
+    text-transform: uppercase;
+  }
+  .crumb {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 3px;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+  }
+
+  .save-btn {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    padding: 9px 22px;
+    border-radius: 9px;
+    cursor: pointer;
+    background: rgba(255, 45, 45, .14);
+    border: 1px solid rgba(255, 45, 45, .4);
+    color: var(--accent-soft);
+    transition: all .2s ease;
+  }
+  .save-btn.is-saved {
+    background: rgba(143, 216, 154, .14);
+    border-color: rgba(143, 216, 154, .4);
+    color: var(--ok-soft);
+  }
+  .save-btn:disabled { opacity: .5; cursor: default; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    align-items: start;
+    max-width: 1100px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .card {
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .015));
+    border: 1px solid rgba(255, 255, 255, .09);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .card.span { grid-column: 1 / -1; }
+  .card.future {
+    background: linear-gradient(135deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
+    border: 1px dashed rgba(255, 255, 255, .16);
+  }
+
+  .card-head { display: flex; align-items: center; gap: 8px; }
+  .card-dot { width: 7px; height: 7px; border-radius: 50%; background: #c9c9c9; }
+  .card-dot.accent { background: var(--accent); box-shadow: 0 0 8px rgba(255, 45, 45, .7); }
+  .card-dot.muted { background: #5a5a5a; }
+  .card-title {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 3px;
+    color: #cfcfcf;
+    text-transform: uppercase;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 7px; }
+  .field label {
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+  }
+  .field .hint { font-size: 12px; color: #6f6f6f; letter-spacing: .2px; }
+  .row { display: flex; gap: 8px; }
+  .row .grow { flex: 1; min-width: 0; }
+
+  .mini-btn {
+    padding: 0 16px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, .06);
+    border: 1px solid var(--field-border);
+    color: #c9c9c9;
+    font-size: 13px;
+    font-family: var(--body);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .mini-btn:hover { border-color: rgba(255, 255, 255, .3); }
+
+  /* статус-плашки */
+  .pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 13px;
+    border-radius: 9px;
+    font-size: 13px;
+  }
+  .pill .led { width: 8px; height: 8px; border-radius: 50%; }
+  .pill.ok { background: rgba(143, 216, 154, .07); border: 1px solid rgba(143, 216, 154, .22); color: var(--ok-soft); }
+  .pill.ok .led { background: var(--ok); box-shadow: 0 0 8px rgba(143, 216, 154, .6); }
+  .pill.bad { background: rgba(255, 45, 45, .06); border: 1px solid rgba(255, 45, 45, .22); color: #e8a0a0; }
+  .pill.bad .led { background: var(--accent); box-shadow: 0 0 8px rgba(255, 45, 45, .5); }
+  .pill.neutral { background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .1); color: #9c9c9c; }
+  .pill.neutral .led { background: #7a7a7a; }
+
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .toggle .box { display: flex; align-items: center; gap: 10px; }
+  .toggle input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+
+  .banner {
+    padding: 11px 14px;
+    border-radius: 9px;
+    background: rgba(255, 45, 45, .08);
+    border: 1px solid rgba(255, 45, 45, .28);
+    color: #e8a0a0;
+    font-size: 13px;
+  }
+
+  .future-note { font-size: 13px; color: #7a7a7a; line-height: 1.5; }
+  .future-note b { color: #b0b0b0; font-weight: 600; }
+
+  @media (max-width: 760px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="app" class="wrap">
+
+  <div class="topbar">
+    <div class="topbar-left">
+      <a class="back" href="/">&larr; iRacing Coach</a>
+      <span class="crumb">Settings</span>
+    </div>
+    <button class="save-btn" :class="{ 'is-saved': saved }" :disabled="busy" @click="saveAll">
+      {{ saved ? 'Saved ✓' : (busy ? 'Saving…' : 'Save') }}
+    </button>
+  </div>
+
+  <div v-if="loadError" class="banner" style="max-width:1100px;margin:0 auto;width:100%">
+    {{ loadError }}
+  </div>
+
+  <div class="grid" v-if="loaded">
+
+    <!-- AI PROVIDER -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-dot accent"></span>
+        <span class="card-title">AI Provider</span>
+      </div>
+
+      <div class="field">
+        <label>Provider</label>
+        <select v-model="provider.kind">
+          <option value="anthropic">Anthropic (Claude)</option>
+          <option value="openai_compat">OpenAI-compatible / local</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Model</label>
+        <input type="text" v-model="provider.model"
+               :placeholder="provider.kind === 'anthropic' ? 'claude-sonnet-5' : 'llama-3.3-70b'">
+      </div>
+
+      <div class="field" v-if="provider.kind === 'openai_compat'">
+        <label>Endpoint URL</label>
+        <input type="text" v-model="provider.base_url" placeholder="http://localhost:11434/v1">
+      </div>
+
+      <div class="field">
+        <label>API Key</label>
+        <div class="row">
+          <input class="grow" :type="showKey ? 'text' : 'password'" v-model="provider.api_key"
+                 placeholder="Enter to set/replace — leave blank to keep current" autocomplete="off">
+          <button class="mini-btn" @click="showKey = !showKey">{{ showKey ? 'Hide' : 'Show' }}</button>
+        </div>
+        <span class="hint">Stored in the OS credential store, never written to a file in this project.</span>
+      </div>
+
+      <div class="field">
+        <label>Max tool rounds</label>
+        <input type="number" min="1" max="20" v-model.number="provider.max_tool_rounds">
+      </div>
+
+      <div class="pill" :class="provider.key_present ? 'ok' : 'neutral'">
+        <span class="led"></span>
+        <span v-if="provider.key_present">Key stored</span>
+        <span v-else>No key stored — enter one above and save</span>
+      </div>
+      <div class="pill bad" v-if="provider.error">
+        <span class="led"></span>
+        <span>ai.toml problem: {{ provider.error }}</span>
+      </div>
+
+      <div class="row">
+        <button class="mini-btn" :disabled="testStatus === 'testing'" @click="testProvider">
+          {{ testStatus === 'testing' ? 'Testing…' : 'Test connection' }}
+        </button>
+        <button class="mini-btn" v-if="provider.key_present" @click="clearKey">Clear stored key</button>
+      </div>
+      <div class="pill" :class="testStatus === 'ok' ? 'ok' : 'bad'" v-if="testStatus === 'ok' || testStatus === 'bad'">
+        <span class="led"></span>
+        <span v-if="testStatus === 'ok'">Provider reachable</span>
+        <span v-else>{{ testError }}</span>
+      </div>
+    </div>
+
+    <!-- FILE PATHS -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-dot"></span>
+        <span class="card-title">File Paths</span>
+      </div>
+
+      <div class="field">
+        <label>Telemetry (.ibt) folder</label>
+        <div class="row">
+          <input class="grow" type="text" v-model="app.telemetry_dir"
+                 :placeholder="telemetryDefault" @blur="checkTelemetry">
+          <button class="mini-btn" @click="checkTelemetry">Check</button>
+        </div>
+        <span class="hint">Used by <b style="color:#b0b0b0">iracing-coach import</b> when run without a path.</span>
+      </div>
+
+      <div class="field">
+        <label>Setups folder</label>
+        <input type="text" v-model="app.setups_dir" placeholder="…/Documents/iRacing/setups">
+      </div>
+
+      <div class="field">
+        <label>iRacing install folder</label>
+        <input type="text" v-model="app.iracing_install" placeholder="C:\Program Files (x86)\iRacing">
+      </div>
+
+      <div class="pill" :class="telemetry_valid.exists ? 'ok' : 'bad'">
+        <span class="led"></span>
+        <span v-if="telemetry_valid.exists">Path valid — {{ telemetry_valid.ibt_count }} .ibt file(s) detected</span>
+        <span v-else>Folder not found — check the path</span>
+      </div>
+    </div>
+
+    <!-- PREFERENCES (бывший Future Settings) -->
+    <div class="card span future">
+      <div class="card-head">
+        <span class="card-dot muted"></span>
+        <span class="card-title">Preferences</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start">
+        <div class="field">
+          <label>Default ideal-lap scope</label>
+          <select v-model="app.default_ideal_scope">
+            <option value="all">All history (track + car)</option>
+            <option value="session">This session only</option>
+          </select>
+          <span class="hint">Which laps the ideal lap is built from on the analysis dashboard.</span>
+        </div>
+
+        <div class="field">
+          <label>Import</label>
+          <div class="toggle" style="padding-top:4px">
+            <div class="box">
+              <input id="autoAnalyse" type="checkbox" v-model="app.auto_analyse">
+              <label for="autoAnalyse" style="text-transform:none;letter-spacing:.2px;font-size:14px;color:#cfcfcf">
+                Recompute analysis after import
+              </label>
+            </div>
+          </div>
+          <span class="hint">Turns, references and coaching are rebuilt automatically after each import.</span>
+        </div>
+      </div>
+
+      <div class="future-note">
+        Room to grow — candidates for this section:
+        <b>units</b> (metric / imperial), <b>fuel s/L for pace correction</b>,
+        <b>clean-lap strictness</b> (incidents / off-track tolerance),
+        <b>damper hf/lf split threshold</b>, <b>auto-reparse on new channels</b>,
+        <b>engineer auto-run on session open</b>, <b>journal export path</b>.
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script>
+const { createApp, ref, reactive, onMounted } = Vue;
+
+async function fetchJson(url, options) {
+  const response = await fetch(url, options);
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(body?.detail ?? response.statusText);
+  return body;
+}
+
+createApp({
+  setup() {
+    const loaded = ref(false);
+    const loadError = ref("");
+    const busy = ref(false);
+    const saved = ref(false);
+    const telemetryDefault = ref("");
+    const telemetry_valid = reactive({ exists: false, ibt_count: 0 });
+
+    const provider = reactive({
+      kind: "anthropic", model: "", api_key: "", base_url: "",
+      max_tool_rounds: 8, key_present: false, error: "",
+    });
+    const showKey = ref(false);
+    const testStatus = ref("idle");
+    const testError = ref("");
+    const app = reactive({
+      telemetry_dir: "", setups_dir: "", iracing_install: "",
+      default_ideal_scope: "all", auto_analyse: true,
+    });
+
+    async function loadSettings() {
+      try {
+        const data = await fetchJson("/api/settings");
+        Object.assign(provider, data.provider);
+        Object.assign(app, data.app);
+        Object.assign(telemetry_valid, data.telemetry_valid);
+        telemetryDefault.value = data.telemetry_default;
+        loaded.value = true;
+      } catch (err) {
+        loadError.value = "Could not load settings: " + err.message;
+      }
+    }
+
+    async function checkTelemetry() {
+      const path = app.telemetry_dir || telemetryDefault.value;
+      try {
+        Object.assign(telemetry_valid, await fetchJson(
+          "/api/settings/validate?path=" + encodeURIComponent(path)));
+      } catch (err) {
+        Object.assign(telemetry_valid, { exists: false, ibt_count: 0 });
+      }
+    }
+
+    async function saveAll() {
+      if (busy.value) return;
+      loadError.value = "";
+      busy.value = true;
+      try {
+        const [prov] = await Promise.all([
+          fetchJson("/api/settings/provider", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              kind: provider.kind, model: provider.model,
+              api_key: provider.api_key || null, base_url: provider.base_url,
+              max_tool_rounds: provider.max_tool_rounds,
+            }),
+          }),
+          fetchJson("/api/settings/app", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              telemetry_dir: app.telemetry_dir, setups_dir: app.setups_dir,
+              iracing_install: app.iracing_install,
+              default_ideal_scope: app.default_ideal_scope,
+              auto_analyse: app.auto_analyse,
+            }),
+          }),
+        ]);
+        provider.key_present = prov.key_present;
+        provider.api_key = "";
+        provider.error = "";
+        await checkTelemetry();
+        saved.value = true;
+        setTimeout(() => (saved.value = false), 1800);
+      } catch (err) {
+        loadError.value = "Save failed: " + err.message;
+      } finally {
+        busy.value = false;
+      }
+    }
+
+    async function testProvider() {
+      testStatus.value = "testing";
+      testError.value = "";
+      try {
+        const result = await fetchJson("/api/settings/provider/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: provider.kind, model: provider.model,
+            api_key: provider.api_key || null, base_url: provider.base_url,
+          }),
+        });
+        testStatus.value = result.ok ? "ok" : "bad";
+        testError.value = result.ok ? "" : (result.error || "Provider test failed");
+      } catch (err) {
+        testStatus.value = "bad";
+        testError.value = err.message;
+      }
+    }
+
+    async function clearKey() {
+      try {
+        await fetchJson("/api/settings/provider/key?kind=" + encodeURIComponent(provider.kind), {
+          method: "DELETE",
+        });
+        provider.key_present = false;
+      } catch (err) {
+        loadError.value = "Clear failed: " + err.message;
+      }
+    }
+
+    onMounted(loadSettings);
+    return { loaded, loadError, busy, saved, telemetryDefault, telemetry_valid,
+             provider, app, checkTelemetry, saveAll,
+             showKey, testStatus, testError, testProvider, clearKey };
+  },
+}).mount("#app");
+</script>
+</body>
+</html>

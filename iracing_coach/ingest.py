@@ -21,9 +21,10 @@ from pathlib import Path
 
 from . import db
 from .coach import analyse_lap, analyse_turns
-from .ibt import IbtFile
+from .ibt import IbtError, IbtFile
 from .laps import resample_lap, split_laps
 from .metrics import lap_metrics, per_turn_delta, turn_metrics
+from .setup import parse_setup
 from .traces import DEFAULT_TRACE_DIR, read_trace, trace_path, write_trace
 from .turns import Turn, detect_turns
 
@@ -33,6 +34,16 @@ class ImportResult:
     path: Path
     session_id: int | None
     laps_imported: int
+    skipped: bool
+    reason: str = ""
+
+
+@dataclass
+class ReparseResult:
+    session_id: int
+    path: Path
+    setup_params: int
+    traces_rewritten: int
     skipped: bool
     reason: str = ""
 
@@ -55,6 +66,7 @@ def import_file(
             return ImportResult(path, None, 0, skipped=True, reason="уже импортирован")
 
         info = file.session_info
+        setup = parse_setup(file.raw_session_info)
         data = file.read()
         tick_rate = file.tick_rate
         started_at = _started_at(file)
@@ -77,7 +89,8 @@ def import_file(
 
     cursor = conn.execute(
         "INSERT INTO sessions (ibt_path, file_hash, track_id, car_id, session_type,"
-        " started_at, tick_rate) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        " started_at, tick_rate, driver_name, driver_custid, irating, license)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             str(path),
             file_hash,
@@ -86,9 +99,14 @@ def import_file(
             info.sessions.get(session_num, ""),
             started_at,
             tick_rate,
+            info.driver_name,
+            info.driver_custid,
+            info.irating,
+            info.license,
         ),
     )
     session_id = int(cursor.lastrowid)
+    db.store_setup(conn, session_id, setup)
 
     for lap in complete:
         # Точная длительность считается вместе с трассировкой: она берётся с той
@@ -129,6 +147,86 @@ def import_directory(
         import_file(conn, path, trace_root)
         for path in sorted(Path(directory).glob("*.ibt"))
     ]
+
+
+# -- обратное заполнение из файла --------------------------------------------
+
+
+def reparse(
+    conn: sqlite3.Connection, trace_root: str | Path = DEFAULT_TRACE_DIR
+) -> list[ReparseResult]:
+    """Перечитать .ibt всех сессий и дописать то, что выводится из файла.
+
+    Сетап и новые каналы телеметрии приходят из самого .ibt, то есть относятся к
+    первому проходу (`import_file`). Он идемпотентен по `file_hash` и уже
+    отработал по всем файлам, поэтому пополнить старые сессии новыми данными
+    можно только перечитав файлы заново — этим и занят `reparse`.
+
+    Отдельная команда, а не расширение `analyse`: `analyse` по контракту не
+    трогает файлы, он считает по накопленной базе. Смешать их — стереть границу
+    между двумя проходами, ключевой инвариант проекта.
+
+    Файл, которого больше нет на диске или чьё содержимое разошлось с
+    сохранённым хешем, пропускается с причиной, а не роняет прогон: у сессии
+    остаётся то, что было.
+    """
+    results: list[ReparseResult] = []
+    sessions = conn.execute(
+        "SELECT id, ibt_path, file_hash FROM sessions ORDER BY id"
+    ).fetchall()
+
+    for srow in sessions:
+        session_id = int(srow["id"])
+        path = Path(srow["ibt_path"])
+        if not path.exists():
+            results.append(
+                ReparseResult(session_id, path, 0, 0, True, "файла нет на диске")
+            )
+            continue
+
+        try:
+            with IbtFile(path) as file:
+                if file.file_hash() != srow["file_hash"]:
+                    results.append(
+                        ReparseResult(session_id, path, 0, 0, True, "содержимое изменилось")
+                    )
+                    continue
+                setup = parse_setup(file.raw_session_info)
+                info = file.session_info
+                data = file.read()
+                tick_rate = file.tick_rate
+        except IbtError as exc:
+            results.append(ReparseResult(session_id, path, 0, 0, True, str(exc)))
+            continue
+
+        # Идентичность пилота приходит из того же .ibt — обратно заполняем и её.
+        conn.execute(
+            "UPDATE sessions SET driver_name = ?, driver_custid = ?, irating = ?,"
+            " license = ? WHERE id = ?",
+            (info.driver_name, info.driver_custid, info.irating, info.license, session_id),
+        )
+        params = db.store_setup(conn, session_id, setup)
+
+        # Перезаписываем трассировки уже импортированных кругов с новым набором
+        # каналов. Круги сопоставляем по номеру: границы кругов детерминированы,
+        # так что тот же файл даёт тот же разрез.
+        complete = {lap.number: lap for lap in split_laps(data, tick_rate) if lap.is_complete}
+        stored = conn.execute(
+            "SELECT lap_no, trace_path FROM laps WHERE session_id = ?", (session_id,)
+        ).fetchall()
+        rewritten = 0
+        for lrow in stored:
+            lap = complete.get(int(lrow["lap_no"]))
+            if lap is None or not lrow["trace_path"]:
+                continue
+            trace, _ = resample_lap(data, lap, tick_rate)
+            write_trace(lrow["trace_path"], trace)
+            rewritten += 1
+
+        results.append(ReparseResult(session_id, path, params, rewritten, False))
+
+    conn.commit()
+    return results
 
 
 # -- второй проход: анализ ---------------------------------------------------
