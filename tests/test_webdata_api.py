@@ -77,3 +77,26 @@ def test_logout_clears(client, monkeypatch):
     client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
     assert client.post("/api/auth/logout").json()["ok"] is True
     assert credentials.has_credentials() is False
+
+
+def _authorise(client, monkeypatch):
+    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
+    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+
+
+def test_catalog_cars_empty_when_unsynced(client, monkeypatch):
+    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
+    monkeypatch.setattr(api, "_background_sync", lambda: None)  # Prevent sync on login
+    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    resp = client.get("/api/catalog/cars")
+    assert resp.status_code == 200 and resp.json() == []
+
+
+def test_catalog_cars_after_sync(client, monkeypatch):
+    _authorise(client, monkeypatch)
+    from iracing_coach.webdata import sync
+    sync.sync(FakeIrClient(), db_path=db.DEFAULT_DB_PATH)
+    cars = client.get("/api/catalog/cars").json()
+    assert any(c["name"] == "Mazda MX-5" for c in cars)
+    tracks = client.get("/api/catalog/tracks").json()
+    assert any(t["name"] == "Okayama" for t in tracks)

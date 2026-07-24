@@ -154,6 +154,23 @@ def session_laps(session_id: int) -> list[dict]:
     return laps
 
 
+@app.get("/api/catalog/cars", dependencies=[Depends(require_auth)])
+def catalog_cars() -> list[dict]:
+    """Каталог машин из кэша. Пусто — ещё не синхронизировано, это не ошибка."""
+    return _rows(
+        "SELECT ir_car_id, dirpath, name, category FROM catalog_cars ORDER BY name"
+    )
+
+
+@app.get("/api/catalog/tracks", dependencies=[Depends(require_auth)])
+def catalog_tracks() -> list[dict]:
+    """Каталог трасс из кэша (метаданные + базовый URL карты)."""
+    return _rows(
+        "SELECT ir_track_id, dirpath, name, config, category, length_km, corners,"
+        " map_base FROM catalog_tracks ORDER BY name, config"
+    )
+
+
 @app.get("/api/laps/{lap_id}", dependencies=[Depends(require_auth)])
 def lap_detail(lap_id: int) -> dict:
     with _conn() as conn:
