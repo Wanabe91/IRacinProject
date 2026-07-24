@@ -891,6 +891,18 @@ def auth_login(body: LoginBody, background: BackgroundTasks) -> dict:
     return {"ok": True}
 
 
+@app.post("/api/auth/sync", dependencies=[Depends(require_auth)])
+def auth_sync() -> dict:
+    """Ручная синхронизация из настроек. Офлайн (нет живого клиента) — 503."""
+    from .webdata import sync as webdata_sync
+    live = webdata_auth.client()
+    if live is None:
+        raise HTTPException(503, "iRacing недоступен — синхронизация пропущена")
+    result = webdata_sync.sync(live)
+    return {"ok": True, "cars": result.cars, "tracks": result.tracks,
+            "profile": result.profile}
+
+
 @app.post("/api/auth/logout")
 def auth_logout() -> dict:
     """Выход: чистит keyring, email и состояние процесса."""

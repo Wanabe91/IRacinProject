@@ -117,3 +117,10 @@ def test_lap_detail_carries_track_map_after_sync(client, monkeypatch):
     assert detail["track_map"] is not None
     assert detail["track_map"]["base"].endswith("/18/")
     assert "turns" in detail["track_map"]["layers"]
+
+
+def test_manual_sync_endpoint(client, monkeypatch):
+    _authorise(client, monkeypatch)
+    resp = client.post("/api/auth/sync")
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
