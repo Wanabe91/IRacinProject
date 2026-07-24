@@ -917,7 +917,7 @@ def auth_status() -> dict:
     return {
         "authenticated": webdata_auth.has_credentials(),
         "email": settings.iracing_email,
-        "online": webdata_auth.client() is not None,
+        "online": webdata_auth.online(),
         "last_sync": settings.last_sync,
     }
 

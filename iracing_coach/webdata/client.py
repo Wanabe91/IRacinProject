@@ -37,8 +37,8 @@ def authenticate(email: str, password: str) -> object:
     версиях библиотеки логинится лениво, а нам нужен ранний внятный отказ на
     неверной паре/отсутствии сети.
     """
-    ir_data_client = _ir_data_client()
     try:
+        ir_data_client = _ir_data_client()
         live = ir_data_client(username=email, password=password)
         live.member_info()
     except Exception as exc:  # noqa: BLE001 — любой сбой SDK/сети -> один тип
