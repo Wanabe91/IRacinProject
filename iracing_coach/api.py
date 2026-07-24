@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import queue
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -23,6 +26,8 @@ from .ai import config as ai_config, dossier as ai_dossier, engineer, store
 from .ai.facts import FactsError, SessionFacts
 from .ai.provider import Message, ProviderError
 from .metrics import ideal_lap_time, per_turn_delta
+from .realtime import source as live_source
+from .realtime.engine import Engine
 from .traces import read_trace
 from .turns import Turn
 from .webdata import auth as webdata_auth
@@ -662,6 +667,79 @@ def get_thread(thread_id: int) -> dict:
             )
         ]
     return {"thread": dict(thread), "messages": messages}
+
+
+# -- живая телеметрия (realtime) ---------------------------------------------
+#
+# Движок — один экземпляр на процесс, HTTP-агностичен: поднимается по первой
+# подписке и живёт в фоне (стинт копится и без открытой вкладки). Ручки только
+# подписываются. Источник по умолчанию — живой сим (IrsdkSource); тесты
+# подменяют `_live` реплеем через `reset_live_engine`. irsdk грузится лениво
+# внутри IrsdkSource — импорт этого модуля SDK не тянет (Инвариант).
+
+_live: Engine | None = None
+_live_lock = threading.Lock()
+
+
+def _get_live_engine() -> Engine:
+    """Живой движок процесса, поднятый по первой подписке."""
+    global _live
+    with _live_lock:
+        if _live is None:
+            _live = Engine(live_source.IrsdkSource())
+    return _live
+
+
+def reset_live_engine() -> None:
+    """Сбросить движок (для тестов и переинициализации)."""
+    global _live
+    with _live_lock:
+        if _live is not None:
+            _live.stop()
+        _live = None
+
+
+@app.get("/api/live/status")
+def live_status() -> dict:
+    """Подключён ли сим, фаза сессии, активен ли движок. Фронт решает, что рисовать."""
+    eng = _get_live_engine()
+    frame = eng._status_frame()
+    frame["active"] = eng._thread is not None and not eng.finished
+    return frame
+
+
+async def _live_stream_gen(eng: Engine, sub) -> AsyncIterator[str]:
+    """Дренит очередь подписчика в SSE-кадры. Блокирующий `get` уводим в поток,
+    чтобы не морозить event loop; на финальном статусе закрываемся."""
+    try:
+        while True:
+            try:
+                frame = await asyncio.to_thread(sub.get, 1.0)
+            except queue.Empty:
+                if eng.finished:
+                    break
+                continue
+            yield _sse(frame)
+            if frame.get("type") == "status" and frame.get("phase") == "finished":
+                break
+    finally:
+        eng.unsubscribe(sub)
+
+
+@app.get("/api/live/stream")
+def live_stream() -> StreamingResponse:
+    """SSE: прорежённые кадры телеметрии + статус. Подписка ДО старта — кадры не
+    теряются; старт идемпотентен."""
+    eng = _get_live_engine()
+    sub = eng.subscribe()
+    eng.start()
+    return StreamingResponse(_live_stream_gen(eng, sub), media_type="text/event-stream")
+
+
+@app.get("/live")
+def live_page() -> FileResponse:
+    """Страница живой телеметрии. Открывается без учётки — realtime account-free."""
+    return FileResponse(WEB_DIR / "live.html")
 
 
 # -- настройки ---------------------------------------------------------------
