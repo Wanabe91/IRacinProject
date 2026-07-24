@@ -1,32 +1,30 @@
-"""Обёртка над irDataClient: ленивый импорт, типизированная ошибка."""
+"""Обёртка над irDataClient: ленивый импорт, построение по access-токену."""
 
 from __future__ import annotations
 
-import pytest
-
-from iracing_coach.webdata import client
+from iracing_coach.webdata import client, oauth
 
 
-def test_authenticate_wraps_failure_as_webdataerror(monkeypatch):
-    """Провал конструктора/проверки — это WebDataError, а не сырое исключение SDK."""
-
-    class Boom:
-        def __init__(self, *a, **k):
-            raise RuntimeError("Invalid login")
-
-    monkeypatch.setattr(client, "_ir_data_client", lambda: Boom)
-    with pytest.raises(client.WebDataError):
-        client.authenticate("me@example.com", "wrong")
+def test_webdataerror_is_the_oauth_type():
+    # Единый тип ошибки на весь слой; старые ссылки client.WebDataError живы.
+    assert client.WebDataError is oauth.WebDataError
 
 
-def test_authenticate_returns_live_client(monkeypatch):
-    class Ok:
-        def __init__(self, username, password):
-            self.username = username
+def test_build_client_passes_access_token(monkeypatch):
+    captured = {}
 
-        def member_info(self):
-            return {"cust_id": 42}
+    class FakeIr:
+        def __init__(self, access_token=None, use_pydantic=None, silent=None):
+            captured["access_token"] = access_token
+            captured["use_pydantic"] = use_pydantic
+            captured["silent"] = silent
 
-    monkeypatch.setattr(client, "_ir_data_client", lambda: Ok)
-    live = client.authenticate("me@example.com", "right")
-    assert live.member_info()["cust_id"] == 42
+    monkeypatch.setattr(client, "_ir_data_client", lambda: FakeIr)
+    live = client.build_client("AT-123")
+    assert isinstance(live, FakeIr)
+    assert captured == {"access_token": "AT-123", "use_pydantic": False, "silent": True}
+
+
+def test_authenticate_is_gone():
+    # Легаси-вход по паролю удалён вместе с /auth.
+    assert not hasattr(client, "authenticate")

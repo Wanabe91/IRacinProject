@@ -1,46 +1,41 @@
-"""Тонкая обёртка над `irDataClient` из `iracingdataapi`.
+"""Тонкая обёртка над `irDataClient` из `iracingdataapi` — носитель access-токена.
 
-`iracingdataapi` импортируется лениво внутри функции (как SDK в
-`ai/config.build_provider`): пакет подгружается на первом живом обращении, а не
-на импорте приложения — иначе `api.py`, которому нужен лишь `auth.has_credentials`,
-тянул бы SDK транзитивно.
+`iracingdataapi` импортируется лениво внутри функции: пакет подгружается на первом
+живом обращении, а не на импорте приложения — иначе `api.py`, которому нужен лишь
+`auth.has_credentials`, тянул бы SDK транзитивно (Инвариант).
 
-Все сетевые и аутентификационные сбои SDK заворачиваются в `WebDataError`, чтобы
-потребители ловили один тип, а не зоопарк исключений `requests`/библиотеки.
+Сам SDK 1.4.4 никакого OAuth не делает: он принимает готовый `access_token` и шлёт
+его как `Authorization: Bearer`. Всё добывание/обновление токенов — в `oauth.py`.
+`WebDataError` определён в `oauth.py` и реэкспортируется здесь ради старых ссылок.
 """
 
 from __future__ import annotations
 
+from .oauth import WebDataError  # реэкспорт: client.WebDataError по-прежнему валиден
 
-class WebDataError(RuntimeError):
-    """iRacing недоступен, учётка неверна или /data ответил ошибкой."""
+__all__ = ["WebDataError", "build_client"]
 
 
 def _ir_data_client():
     """Класс `irDataClient` — ленивый импорт. Вынесен, чтобы тест подменял его.
 
-    ВНИМАНИЕ исполнителю: сверь конструктор и имена методов с установленной
-    версией `iracingdataapi` (`irDataClient(username=..., password=...)`,
-    `get_cars`, `get_tracks`, `get_tracks_assets`, `member_info`,
-    `stats_member_career`, `member_profile`, `stats_member_recent_races`,
-    `member_chart_data`, `lookup_licenses`). Спека фиксирует эти имена.
+    ВНИМАНИЕ исполнителю: сверь конструктор с установленной версией
+    `iracingdataapi` — `irDataClient(access_token=..., use_pydantic=False,
+    silent=True)`. Имена методов данных не меняются: `get_cars`, `get_tracks`,
+    `get_tracks_assets`, `member_info`, `stats_member_career`, `member_profile`,
+    `stats_member_recent_races`, `member_chart_data`, `lookup_licenses`.
     """
     from iracingdataapi.client import irDataClient
 
     return irDataClient
 
 
-def authenticate(email: str, password: str) -> object:
-    """Живой клиент iRacing или `WebDataError`.
+def build_client(access_token: str) -> object:
+    """Живой SDK-клиент на готовом access-токене (без сети на этом шаге).
 
-    Проверку входа форсируем вызовом `member_info()`: конструктор в разных
-    версиях библиотеки логинится лениво, а нам нужен ранний внятный отказ на
-    неверной паре/отсутствии сети.
+    Токен валидируется лениво: SDK ставит `authenticated=True` сразу, а невалидность
+    выясняется первым же обращением к /data (SDK бросит `AccessTokenInvalid`).
+    Раннюю проверку делает `auth` пробным `member_info()`.
     """
-    try:
-        ir_data_client = _ir_data_client()
-        live = ir_data_client(username=email, password=password)
-        live.member_info()
-    except Exception as exc:  # noqa: BLE001 — любой сбой SDK/сети -> один тип
-        raise WebDataError(f"вход в iRacing не удался: {exc}") from exc
-    return live
+    ir_data_client = _ir_data_client()
+    return ir_data_client(access_token=access_token, use_pydantic=False, silent=True)
