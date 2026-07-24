@@ -247,6 +247,7 @@
         <span v-else>Не выполнен вход</span>
       </div>
 
+      <span class="hint" v-if="auth.authenticated">Client ID: {{ auth.client_id }}</span>
       <span class="hint" v-if="auth.last_sync">Последняя синхронизация: {{ auth.last_sync }}</span>
 
       <div class="row">
@@ -431,7 +432,7 @@ createApp({
       default_ideal_scope: "all", auto_analyse: true,
     });
 
-    const auth = reactive({ authenticated: false, email: "", online: false, last_sync: null });
+    const auth = reactive({ authenticated: false, email: "", client_id: "", online: false, last_sync: null });
     const syncing = ref(false);
     const syncMsg = ref("");
 
