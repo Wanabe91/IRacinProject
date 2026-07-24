@@ -1,3 +1,112 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Live</title></head>
-<body><div id="app">live</div></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Telemetry — iRacing Coach</title>
+<link rel="stylesheet" href="/static/fonts.css">
+<style>
+  :root { --bg:#0a0a0a; --ink:#f2f2f2; --ink-dim:#9c9c9c;
+          --display:'Rajdhani','Segoe UI Semibold',sans-serif;
+          --body:'Barlow Semi Condensed','Segoe UI',sans-serif; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:var(--ink); font-family:var(--body); padding:32px; }
+  h1 { font-family:var(--display); font-weight:700; letter-spacing:4px;
+       text-transform:uppercase; font-size:28px; margin-bottom:8px; }
+  .status { font-size:14px; color:var(--ink-dim); margin-bottom:24px; }
+  .status.bad { color:#ff8a8a; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+          gap:16px; max-width:760px; margin-bottom:32px; }
+  .tile { border:1px solid rgba(255,255,255,.16); border-radius:14px; padding:18px 20px;
+          background:linear-gradient(135deg,rgba(255,255,255,.07),rgba(255,255,255,.02)); }
+  .tile .k { font-family:var(--display); font-size:12px; letter-spacing:2px;
+             text-transform:uppercase; color:var(--ink-dim); }
+  .tile .v { font-family:var(--display); font-weight:700; font-size:30px; margin-top:6px; }
+  .feed { max-width:760px; }
+  .feed h2 { font-family:var(--display); letter-spacing:3px; text-transform:uppercase;
+             font-size:15px; color:var(--ink-dim); margin-bottom:12px; }
+  .advice { border-left:3px solid #7bd; padding:10px 14px; margin-bottom:10px;
+            background:rgba(255,255,255,.04); border-radius:0 8px 8px 0; }
+  a { color:var(--ink-dim); }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>Live Telemetry</h1>
+  <div class="status" :class="{ bad: !connected }">{{ statusLine }}</div>
+
+  <div class="grid">
+    <div class="tile"><div class="k">Fuel</div><div class="v">{{ fmt(fuel, 1) }} л</div></div>
+    <div class="tile"><div class="k">Laps left (fuel)</div><div class="v">{{ fmt(lapsOfFuel, 1) }}</div></div>
+    <div class="tile"><div class="k">Laps to end</div><div class="v">{{ lapsRemain ?? '—' }}</div></div>
+    <div class="tile"><div class="k">Last lap</div><div class="v">{{ fmt(lastLap, 3) }}</div></div>
+    <div class="tile"><div class="k">Delta</div><div class="v">{{ fmt(paceDelta, 3) }}</div></div>
+  </div>
+
+  <div class="feed">
+    <h2>Инженер</h2>
+    <div v-if="!advice.length" class="status">Пока тихо — подсказки появятся по ходу стинта.</div>
+    <div v-for="(a, i) in advice" :key="i" class="advice">{{ a }}</div>
+  </div>
+
+  <p style="margin-top:32px"><a href="/">&larr; На главную</a></p>
+</div>
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script>
+  const { createApp } = Vue;
+  createApp({
+    data() {
+      return { connected:false, phase:'', active:false,
+               fuel:null, lapsOfFuel:null, lapsRemain:null, lastLap:null,
+               paceDelta:null, advice:[] };
+    },
+    computed: {
+      statusLine() {
+        if (!this.connected) return 'Сим не запущен — жду подключения.';
+        return `Подключено · фаза: ${this.phase || '—'}`;
+      },
+    },
+    async mounted() {
+      try {
+        const s = await fetch('/api/live/status');
+        if (s.ok) { const b = await s.json(); this.connected = b.connected; this.phase = b.phase; }
+      } catch (e) { /* статус необязателен для старта потока */ }
+      this.stream();
+    },
+    methods: {
+      fmt(v, d) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(d); },
+      applyFrame(f) {
+        if (f.type === 'telemetry') {
+          this.fuel = f.fuel; this.lapsRemain = f.laps_remain; this.lastLap = f.last_lap_time;
+          if (f.laps_of_fuel !== undefined) this.lapsOfFuel = f.laps_of_fuel;
+          if (f.pace_delta !== undefined) this.paceDelta = f.pace_delta;
+        } else if (f.type === 'advice') {
+          this.advice.unshift(f.text);
+        } else if (f.type === 'status') {
+          this.connected = f.connected; this.phase = f.phase;
+        }
+      },
+      async stream() {
+        const r = await fetch('/api/live/stream');
+        if (!r.ok) { this.connected = false; return; }
+        const reader = r.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream:true });
+          let sep;
+          while ((sep = buffer.indexOf('\n\n')) >= 0) {
+            const frame = buffer.slice(0, sep);
+            buffer = buffer.slice(sep + 2);
+            const line = frame.split('\n').find((l) => l.startsWith('data:'));
+            if (line) this.applyFrame(JSON.parse(line.slice(5).trim()));
+          }
+        }
+      },
+    },
+  }).mount('#app');
+</script>
+</body>
+</html>

@@ -6,9 +6,9 @@
 <title>iRacing Coach</title>
 <!--
   Точка входа. Отсюда два пути: разбор уже импортированных сессий и живая
-  телеметрия. Живой ветки в бэкенде пока нет (весь API в iracing_coach/api.py
-  считает по факту, из .ibt), поэтому её карточка намеренно неактивна —
-  ссылкой она станет, когда появится сам realtime-слой.
+  телеметрия. Realtime-слой (`GET /api/live/status`, `GET /api/live/stream`)
+  уже есть в бэкенде, поэтому карточка живой телеметрии — рабочая ссылка на
+  `/live` (см. web/live.html).
 -->
 <link rel="stylesheet" href="/static/fonts.css">
 <style>
@@ -370,11 +370,11 @@
     </form>
 
     <div v-else class="cards">
-      <div class="card card-soon" aria-disabled="true">
-        <div class="card-eyebrow"><span class="card-dot"></span><span>Live — soon</span></div>
+      <a class="card" href="/live">
+        <div class="card-eyebrow"><span class="card-dot" style="background:#7bd"></span><span>Live</span></div>
         <div class="card-title">Live Telemetry</div>
-        <div class="card-note">Real-time inputs, delta &amp; racing line while you drive</div>
-      </div>
+        <div class="card-note">Real-time fuel, pace &amp; strategist calls while you drive</div>
+      </a>
       <a class="card" href="/analysis">
         <div class="card-eyebrow"><span>Review</span></div>
         <div class="card-title">Previous Runs Analysis</div>
