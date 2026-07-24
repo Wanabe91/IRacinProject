@@ -146,6 +146,23 @@ def test_client_leaves_expiry_untouched_when_absent(isolated, monkeypatch):
     assert app_settings.load().iracing_refresh_expires_at == ""
 
 
+def test_client_no_refresh_token_does_not_store_expiry(isolated, monkeypatch):
+    """Регрессия: без нового refresh-токена срок жизни писать нельзя.
+
+    Если `refresh_token` в ответе отсутствует (`None`), старый refresh-токен
+    остаётся в силе — но `refresh_token_expires_in` из ЭТОГО ответа относится
+    к токену, которого мы не сохранили. Запись такого срока перетёрла бы
+    (или создала задним числом) дедлайн для чужого/несуществующего токена.
+    """
+    credentials.set_login("me@example.com", "cid", "sec", "RT1")
+    monkeypatch.setattr(auth._oauth, "refresh_grant",
+                        lambda rt, ci, cs: oauth.TokenResponse("AT", 600, None, 604800))
+
+    assert auth.client() is not None
+    assert credentials.load().refresh_token == "RT1"  # старый токен не тронут
+    assert app_settings.load().iracing_refresh_expires_at == ""
+
+
 def test_login_stores_refresh_expiry(isolated, monkeypatch):
     import datetime as dt
 

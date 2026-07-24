@@ -167,6 +167,10 @@ def _refresh_expiry_line(settings: app_settings.AppSettings) -> str | None:
         expires_at = datetime.fromisoformat(settings.iracing_refresh_expires_at)
     except ValueError:
         return None
+    if expires_at.tzinfo is None:
+        # Наивная дата — битые/неожиданные данные, деградируем молча, а не падаем
+        # на сравнении aware/naive ниже (TypeError).
+        return None
     when = expires_at.strftime("%Y-%m-%d %H:%M UTC")
     if expires_at <= datetime.now(timezone.utc):
         return (f"внимание: online-доступ к iRacing истёк {when} — вход по паролю "

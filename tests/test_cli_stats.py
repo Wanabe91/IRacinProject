@@ -45,3 +45,16 @@ def test_stats_flags_past_expiry(isolated, capsys):
     assert _run(isolated) == 0
     out = capsys.readouterr().out
     assert "истёк" in out
+
+
+def test_stats_degrades_on_naive_expiry(isolated, capsys):
+    """Регрессия: наивная (без tzinfo) дата в settings не должна ронять cmd_stats.
+
+    Сравнение aware/naive datetime бросает TypeError, а не ValueError — этот
+    случай ловил только `except ValueError`. Битые данные должны деградировать
+    молча (как отсутствующий/непарсимый срок), а не падать."""
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
+    credentials.set_refresh_expiry("2027-01-01T00:00:00")
+    assert _run(isolated) == 0
+    out = capsys.readouterr().out
+    assert "база пуста" in out

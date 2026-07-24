@@ -103,10 +103,12 @@ def client() -> object | None:
     except _oauth.WebDataError:
         return None  # сеть — деградируем, учётку не трогаем
 
-    # Ротацию сохраняем ДО использования нового access-токена.
+    # Ротацию сохраняем ДО использования нового access-токена. Срок жизни
+    # пишем только вместе с новым refresh-токеном — иначе он относится к
+    # токену, которого мы не сохраняли.
     if token.refresh_token:
         credentials.set_refresh_token(token.refresh_token)
-    _store_refresh_expiry(token)
+        _store_refresh_expiry(token)
     _apply_token(token)
     _client = _client_mod.build_client(_access_token)
     _custid = _extract_custid(_client)
