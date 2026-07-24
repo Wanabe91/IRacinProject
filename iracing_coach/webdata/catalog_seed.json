@@ -1,0 +1,5 @@
+{
+  "_comment": "Фолбэк-каталог для match_catalog(), когда catalog_cars/catalog_tracks пусты (нет живого sync). Формат: cars -> [{ir_car_id, dirpath}], tracks -> [{ir_track_id, dirpath}] — те же поля, что таблицы catalog_cars/catalog_tracks (v5). Пусто намеренно: локальная БД предшествует v5 и не содержит настоящих id каталога, а выдумывать их нельзя — см. iracing_coach/webdata/match.py и .superpowers/sdd/task-3-report.md.",
+  "cars": [],
+  "tracks": []
+}
