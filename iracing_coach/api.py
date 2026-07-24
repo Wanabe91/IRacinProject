@@ -13,8 +13,8 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -25,6 +25,7 @@ from .ai.provider import Message, ProviderError
 from .metrics import ideal_lap_time, per_turn_delta
 from .traces import read_trace
 from .turns import Turn
+from .webdata import auth as webdata_auth
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
@@ -50,6 +51,39 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="iRacing Coach", docs_url="/api/docs", lifespan=_lifespan)
+
+
+# -- шлюз аутентификации ------------------------------------------------------
+#
+# Мягкий: guard стоит на факте сохранённой учётки (`has_credentials`), а не на
+# живом входе. `api.py` импортирует только `webdata.auth` — `has_credentials` не
+# тянет `iracingdataapi`, поэтому SDK на импорте не подгружается (Инвариант).
+
+
+def require_auth() -> None:
+    """Зависимость для защищённых /api/*: без учётки — 401 с диагностикой."""
+    if not webdata_auth.has_credentials():
+        raise HTTPException(401, "нужен вход в аккаунт iRacing")
+
+
+def _require_page() -> RedirectResponse | None:
+    """Guard страниц дашборда: без учётки — редирект на страницу входа."""
+    if not webdata_auth.has_credentials():
+        return RedirectResponse("/", status_code=302)
+    return None
+
+
+def _background_sync() -> None:
+    """Фоновая синхронизация после входа. Ошибки глушим — вход уже состоялся,
+    дашборд работает на локальных данных, sync — не блокирующий."""
+    from .webdata import sync as webdata_sync
+    live = webdata_auth.client()
+    if live is None:
+        return
+    try:
+        webdata_sync.sync(live)
+    except Exception:  # noqa: BLE001 — фоновый sync не должен ничего ронять
+        log.exception("фоновая синхронизация после входа не удалась")
 
 
 @contextmanager
@@ -93,7 +127,7 @@ def _turns_of(conn: sqlite3.Connection, track_id: int, car_id: int) -> list[Turn
     ]
 
 
-@app.get("/api/sessions")
+@app.get("/api/sessions", dependencies=[Depends(require_auth)])
 def sessions() -> list[dict]:
     return _rows(
         "SELECT s.id, s.session_type, s.started_at, t.display_name AS track,"
@@ -107,7 +141,7 @@ def sessions() -> list[dict]:
     )
 
 
-@app.get("/api/sessions/{session_id}/laps")
+@app.get("/api/sessions/{session_id}/laps", dependencies=[Depends(require_auth)])
 def session_laps(session_id: int) -> list[dict]:
     laps = _rows(
         "SELECT id, lap_no, lap_time, duration_s, is_clean, is_valid, is_out_lap,"
@@ -120,7 +154,7 @@ def session_laps(session_id: int) -> list[dict]:
     return laps
 
 
-@app.get("/api/laps/{lap_id}")
+@app.get("/api/laps/{lap_id}", dependencies=[Depends(require_auth)])
 def lap_detail(lap_id: int) -> dict:
     with _conn() as conn:
         lap = conn.execute(
@@ -160,7 +194,7 @@ def lap_detail(lap_id: int) -> dict:
     }
 
 
-@app.get("/api/laps/{lap_id}/trace")
+@app.get("/api/laps/{lap_id}/trace", dependencies=[Depends(require_auth)])
 def lap_trace(lap_id: int, channels: str = "Speed,Throttle,Brake,SteeringWheelAngle") -> dict:
     with _conn() as conn:
         row = conn.execute("SELECT trace_path FROM laps WHERE id = ?", (lap_id,)).fetchone()
@@ -176,7 +210,7 @@ def lap_trace(lap_id: int, channels: str = "Speed,Throttle,Brake,SteeringWheelAn
     }
 
 
-@app.get("/api/tracks/{track_id}/cars/{car_id}/turns")
+@app.get("/api/tracks/{track_id}/cars/{car_id}/turns", dependencies=[Depends(require_auth)])
 def track_turns(track_id: int, car_id: int) -> list[dict]:
     """Разметка поворотов связки трасса+машина: у каждой машины она своя."""
     return _rows(
@@ -194,7 +228,10 @@ class TurnEdit(BaseModel):
     direction: str | None = None
 
 
-@app.patch("/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}")
+@app.patch(
+    "/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}",
+    dependencies=[Depends(require_auth)],
+)
 def edit_turn(track_id: int, car_id: int, turn_no: int, edit: TurnEdit) -> dict:
     """Ручная правка границ поворота.
 
@@ -252,7 +289,7 @@ class TurnNote(BaseModel):
 _NOTES = "/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}/notes"
 
 
-@app.get(_NOTES)
+@app.get(_NOTES, dependencies=[Depends(require_auth)])
 def list_turn_notes(track_id: int, car_id: int, turn_no: int) -> list[dict]:
     """Заметки пилота по повороту, в порядке добавления."""
     with _conn() as conn:
@@ -267,7 +304,7 @@ def list_turn_notes(track_id: int, car_id: int, turn_no: int) -> list[dict]:
         ]
 
 
-@app.post(_NOTES)
+@app.post(_NOTES, dependencies=[Depends(require_auth)])
 def add_turn_note(track_id: int, car_id: int, turn_no: int, body: TurnNote) -> dict:
     """Добавить заметку к повороту. На метрики и подсказки не влияет."""
     note = body.note.strip()
@@ -285,7 +322,7 @@ def add_turn_note(track_id: int, car_id: int, turn_no: int, body: TurnNote) -> d
     return dict(row)
 
 
-@app.delete(_NOTES + "/{note_id}")
+@app.delete(_NOTES + "/{note_id}", dependencies=[Depends(require_auth)])
 def delete_turn_note(track_id: int, car_id: int, turn_no: int, note_id: int) -> dict:
     """Удалить одну заметку. Привязку к повороту проверяем, чтобы чужую не снести."""
     with _conn() as conn:
@@ -299,7 +336,7 @@ def delete_turn_note(track_id: int, car_id: int, turn_no: int, note_id: int) -> 
     return {"deleted": note_id}
 
 
-@app.get("/api/compare")
+@app.get("/api/compare", dependencies=[Depends(require_auth)])
 def compare(lap: int, reference: int | None = None) -> dict:
     """Дельта круга к эталону: кривая по дистанции и разложение по поворотам."""
     with _conn() as conn:
@@ -354,7 +391,7 @@ def compare(lap: int, reference: int | None = None) -> dict:
     }
 
 
-@app.get("/api/laps/{lap_id}/ideal")
+@app.get("/api/laps/{lap_id}/ideal", dependencies=[Depends(require_auth)])
 def lap_ideal(lap_id: int, scope: str = "all") -> dict:
     """Идеальный круг для трассы+машины этого круга.
 
@@ -506,13 +543,13 @@ def _engineer_stream(
         conn.close()
 
 
-@app.get("/api/ai/status")
+@app.get("/api/ai/status", dependencies=[Depends(require_auth)])
 def ai_status() -> dict:
     """Настроен ли инженер и чем. Фронт по этому решает, что рисовать."""
     return _provider_view()
 
 
-@app.get("/api/sessions/{session_id}/setup")
+@app.get("/api/sessions/{session_id}/setup", dependencies=[Depends(require_auth)])
 def session_setup(session_id: int) -> dict:
     """Плоский сетап сессии. Пустой список ⇒ фронт предложит `reparse`."""
     with _conn() as conn:
@@ -523,7 +560,7 @@ def session_setup(session_id: int) -> dict:
         return {"setup": facts.setup()}
 
 
-@app.post("/api/sessions/{session_id}/engineer")
+@app.post("/api/sessions/{session_id}/engineer", dependencies=[Depends(require_auth)])
 def engineer_session(session_id: int, body: EngineerAsk | None = None) -> StreamingResponse:
     """Новый разбор сессии: досье + тред создаются до стрима, ответ идёт SSE."""
     question = (body.question if body else "").strip()
@@ -549,7 +586,7 @@ def engineer_session(session_id: int, body: EngineerAsk | None = None) -> Stream
     )
 
 
-@app.post("/api/threads/{thread_id}/messages")
+@app.post("/api/threads/{thread_id}/messages", dependencies=[Depends(require_auth)])
 def thread_message(thread_id: int, body: EngineerAsk) -> StreamingResponse:
     """Дозапрос по треду: история сплющивается, сохраняется только новый хвост."""
     question = (body.question or "").strip()
@@ -583,7 +620,7 @@ def thread_message(thread_id: int, body: EngineerAsk) -> StreamingResponse:
     )
 
 
-@app.get("/api/threads/{thread_id}")
+@app.get("/api/threads/{thread_id}", dependencies=[Depends(require_auth)])
 def get_thread(thread_id: int) -> dict:
     """Метаданные треда и вся история сообщений."""
     with _conn() as conn:
@@ -774,16 +811,16 @@ def validate_path(path: str) -> dict:
     return app_settings.validate_dir(path)
 
 
-@app.get("/settings")
-def settings_page() -> FileResponse:
+@app.get("/settings", response_model=None)
+def settings_page() -> FileResponse | RedirectResponse:
     """Страница настроек: провайдер, пути, предпочтения."""
-    return FileResponse(WEB_DIR / "settings.html")
+    return _require_page() or FileResponse(WEB_DIR / "settings.html")
 
 
 # -- профиль пилота ----------------------------------------------------------
 
 
-@app.get("/api/profile")
+@app.get("/api/profile", dependencies=[Depends(require_auth)])
 def get_profile() -> dict:
     """Сводка профиля: идентичность, фавориты, скилл-оси, личные рекорды.
 
@@ -794,10 +831,52 @@ def get_profile() -> dict:
         return profile_mod.build(conn)
 
 
-@app.get("/profile")
-def profile_page() -> FileResponse:
+@app.get("/profile", response_model=None)
+def profile_page() -> FileResponse | RedirectResponse:
     """Страница профиля пилота."""
-    return FileResponse(WEB_DIR / "profile.html")
+    return _require_page() or FileResponse(WEB_DIR / "profile.html")
+
+
+# -- аутентификация онлайн-слоя ----------------------------------------------
+
+
+class LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginBody, background: BackgroundTasks) -> dict:
+    """Живой вход в iRacing. Успех: фоновый sync + {ok:true}; провал: 401."""
+    from .webdata import client as webdata_client
+    email = body.email.strip()
+    if not email or not body.password:
+        raise HTTPException(422, "нужны email и пароль")
+    try:
+        webdata_auth.login(email, body.password)
+    except webdata_client.WebDataError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    background.add_task(_background_sync)
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout")
+def auth_logout() -> dict:
+    """Выход: чистит keyring, email и состояние процесса."""
+    webdata_auth.logout()
+    return {"ok": True}
+
+
+@app.get("/api/auth/status")
+def auth_status() -> dict:
+    """Состояние входа для фронта: что рисовать (логин / дашборд / офлайн-баннер)."""
+    settings = app_settings.load()
+    return {
+        "authenticated": webdata_auth.has_credentials(),
+        "email": settings.iracing_email,
+        "online": webdata_auth.client() is not None,
+        "last_sync": settings.last_sync,
+    }
 
 
 @app.get("/")
@@ -806,10 +885,10 @@ def index() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html")
 
 
-@app.get("/analysis")
-def analysis() -> FileResponse:
+@app.get("/analysis", response_model=None)
+def analysis() -> FileResponse | RedirectResponse:
     """Дашборд разбора кругов. Данные тянет теми же /api/* ручками."""
-    return FileResponse(WEB_DIR / "analysis.html")
+    return _require_page() or FileResponse(WEB_DIR / "analysis.html")
 
 
 if WEB_DIR.exists():

@@ -1,0 +1,79 @@
+"""Шлюз и ручки аутентификации на TestClient (сеть не нужна)."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import build_ibt, synth_session
+from iracing_coach import api, db, ingest, settings as app_settings
+from iracing_coach.webdata import auth, client as webdata_client, credentials
+from fakes import FakeIrClient
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch, fake_keyring):
+    db_path = tmp_path / "iracing.db"
+    conn = db.connect(db_path)
+    ibt = build_ibt(tmp_path / "synth.ibt", synth_session())
+    ingest.import_file(conn, ibt, tmp_path / "laps")
+    ingest.analyse(conn)
+    conn.close()
+    monkeypatch.setattr(db, "DEFAULT_DB_PATH", db_path)
+    monkeypatch.setattr(app_settings, "DEFAULT_SETTINGS_PATH", tmp_path / "settings.json")
+    auth.reset()
+    tc = TestClient(api.app, follow_redirects=False)
+    yield tc
+    auth.reset()
+
+
+def test_protected_api_401_without_credentials(client):
+    assert client.get("/api/sessions").status_code == 401
+
+
+def test_page_redirects_without_credentials(client):
+    resp = client.get("/analysis")
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/"
+
+
+def test_open_routes_stay_open(client):
+    assert client.get("/").status_code == 200
+    assert client.get("/api/auth/status").status_code == 200
+
+
+def test_login_success_authorises_and_syncs(client, monkeypatch):
+    fake = FakeIrClient()
+    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: fake)
+    synced = {}
+    monkeypatch.setattr(api, "_background_sync", lambda: synced.setdefault("ran", True))
+    resp = client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    assert resp.status_code == 200 and resp.json()["ok"] is True
+    assert credentials.has_credentials() is True
+    assert client.get("/api/sessions").status_code == 200  # теперь пускает
+    assert synced.get("ran") is True
+
+
+def test_login_failure_is_401(client, monkeypatch):
+    def boom(e, p):
+        raise webdata_client.WebDataError("bad login")
+
+    monkeypatch.setattr(auth._client_mod, "authenticate", boom)
+    resp = client.post("/api/auth/login", json={"email": "me@example.com", "password": "x"})
+    assert resp.status_code == 401
+    assert credentials.has_credentials() is False
+
+
+def test_status_reports_state(client, monkeypatch):
+    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
+    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    body = client.get("/api/auth/status").json()
+    assert body["authenticated"] is True
+    assert body["email"] == "me@example.com"
+
+
+def test_logout_clears(client, monkeypatch):
+    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
+    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    assert client.post("/api/auth/logout").json()["ok"] is True
+    assert credentials.has_credentials() is False

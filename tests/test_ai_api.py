@@ -13,13 +13,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import build_ibt, synth_session
-from iracing_coach import api, db, ingest
+from iracing_coach import api, db, ingest, settings as app_settings
 from iracing_coach.ai import config as ai_config
 from iracing_coach.ai.provider import FakeProvider, TextChunk, ToolCall
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, fake_keyring):
     """Синтетическая база из одной сессии плюс TestClient поверх приложения."""
     db_path = tmp_path / "iracing.db"
     conn = db.connect(db_path)
@@ -28,6 +28,10 @@ def client(tmp_path, monkeypatch):
     ingest.analyse(conn)
     conn.close()
     monkeypatch.setattr(db, "DEFAULT_DB_PATH", db_path)
+    from iracing_coach.webdata import auth, credentials  # noqa: E402
+    monkeypatch.setattr(app_settings, "DEFAULT_SETTINGS_PATH", tmp_path / "settings.json")
+    credentials.set_credentials("me@example.com", "pw")
+    auth.reset()
     return TestClient(api.app)
 
 
