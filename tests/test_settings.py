@@ -181,3 +181,22 @@ def test_client_id_roundtrips(tmp_path):
     s.iracing_client_id = "cid-123"
     settings.save(s, path)
     assert settings.load(path).iracing_client_id == "cid-123"
+
+
+def test_live_strategy_defaults():
+    from iracing_coach.settings import AppSettings
+
+    s = AppSettings()
+    assert s.live_fuel_avg_laps == 3
+    assert s.live_fuel_margin_laps == 1.0
+
+
+def test_live_strategy_fields_round_trip(tmp_path):
+    from iracing_coach import settings as app_settings
+
+    path = tmp_path / "settings.json"
+    app_settings.save(app_settings.AppSettings(live_fuel_avg_laps=5,
+                                               live_fuel_margin_laps=2.0), path)
+    loaded = app_settings.load(path)
+    assert loaded.live_fuel_avg_laps == 5
+    assert loaded.live_fuel_margin_laps == 2.0

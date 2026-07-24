@@ -47,6 +47,10 @@ class AppSettings:
     #: момента (или на `invalid_grant`) повторный вход невозможен без валидного
     #: приложения, поэтому срок стоит видеть заранее (`cmd_stats`).
     iracing_refresh_expires_at: str = ""
+    #: Realtime-стратег: окно усреднения расхода топлива (последние N кругов).
+    live_fuel_avg_laps: int = 3
+    #: Realtime-стратег: запас топлива в кругах, с которым планируем дойти до конца.
+    live_fuel_margin_laps: float = 1.0
 
 
 def load(path: str | Path | None = None) -> AppSettings:
