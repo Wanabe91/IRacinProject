@@ -130,3 +130,42 @@ class ReplaySource:
                 if self.interval_s:
                     time.sleep(self.interval_s)
                 yield frame_from_columns(cols, i)
+
+
+@dataclass
+class IrsdkSource:
+    """Живой источник: локальная shared memory симулятора через pyirsdk.
+
+    `irsdk` импортируется ЛЕНИВО (в `_sdk`), чтобы импорт пакета/`api.py` не тянул
+    его и не падал там, где сима нет (Инвариант). Источник только читает; частота
+    опроса `poll_hz` прорежает 60-Гц буфер до движка.
+    """
+
+    poll_hz: float = 60.0
+    _ir: object = None
+
+    def _sdk(self):
+        if self._ir is None:
+            import irsdk  # ленивый импорт: только когда реально идём в сим
+
+            self._ir = irsdk.IRSDK()
+        return self._ir
+
+    def connected(self) -> bool:
+        ir = self._sdk()
+        try:
+            ir.startup()
+        except Exception:  # noqa: BLE001 — сим не запущен: это не связь, а не сбой кода
+            return False
+        return bool(getattr(ir, "is_initialized", False) and getattr(ir, "is_connected", False))
+
+    def frames(self) -> Iterator[Frame]:
+        ir = self._sdk()
+        interval = 1.0 / self.poll_hz if self.poll_hz > 0 else 0.0
+        while self.connected():
+            ir.freeze_var_buffer_latest()
+            cols = {name: [ir[name]] for name in CHANNELS if ir[name] is not None}
+            # Один «тик»: индекс 0 в списках длины 1.
+            yield frame_from_columns(cols, 0)
+            if interval:
+                time.sleep(interval)

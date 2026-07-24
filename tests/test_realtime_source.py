@@ -29,3 +29,33 @@ def test_phase_of_decodes_flags():
     assert source.phase_of(0x0008) == "yellow"
     assert source.phase_of(0x0001) == "checkered"
     assert source.phase_of(0x0000) == "unknown"
+
+
+def test_irsdk_source_construction_is_lazy():
+    """Конструктор IrsdkSource не должен импортировать irsdk (импорт — в методах)."""
+    import sys
+
+    sys.modules.pop("irsdk", None)
+    src = source.IrsdkSource()
+    assert "irsdk" not in sys.modules  # ещё не звали connected()/frames()
+    assert src.poll_hz == 60.0
+
+
+def test_irsdk_source_not_connected_without_sim(monkeypatch):
+    """Без запущенного сима connected() == False, а не исключение."""
+
+    class _FakeIrsdk:
+        def startup(self):
+            return False
+
+        @property
+        def is_initialized(self):
+            return False
+
+        @property
+        def is_connected(self):
+            return False
+
+    fake_module = type("m", (), {"IRSDK": lambda self: _FakeIrsdk()})()
+    monkeypatch.setitem(__import__("sys").modules, "irsdk", fake_module)
+    assert source.IrsdkSource().connected() is False
