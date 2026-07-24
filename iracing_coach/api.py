@@ -874,17 +874,20 @@ def profile_page() -> FileResponse | RedirectResponse:
 class LoginBody(BaseModel):
     email: str
     password: str
+    client_id: str
+    client_secret: str
 
 
 @app.post("/api/auth/login")
 def auth_login(body: LoginBody, background: BackgroundTasks) -> dict:
-    """Живой вход в iRacing. Успех: фоновый sync + {ok:true}; провал: 401."""
+    """Живой вход в iRacing (OAuth2). Успех: фоновый sync + {ok:true}; провал: 401."""
     from .webdata import client as webdata_client
     email = body.email.strip()
-    if not email or not body.password:
-        raise HTTPException(422, "нужны email и пароль")
+    client_id = body.client_id.strip()
+    if not (email and body.password and client_id and body.client_secret):
+        raise HTTPException(422, "нужны email, пароль, client_id и client_secret")
     try:
-        webdata_auth.login(email, body.password)
+        webdata_auth.login(email, body.password, client_id, body.client_secret)
     except webdata_client.WebDataError as exc:
         raise HTTPException(401, str(exc)) from exc
     background.add_task(_background_sync)
@@ -917,6 +920,7 @@ def auth_status() -> dict:
     return {
         "authenticated": webdata_auth.has_credentials(),
         "email": settings.iracing_email,
+        "client_id": settings.iracing_client_id,
         "online": webdata_auth.online(),
         "last_sync": settings.last_sync,
     }

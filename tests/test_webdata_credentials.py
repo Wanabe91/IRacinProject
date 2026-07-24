@@ -1,4 +1,4 @@
-"""Учётка iRacing: email в settings.json, пароль в OS credential store."""
+"""Учётка OAuth2: email+client_id в settings.json, client_secret+refresh в keyring."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from iracing_coach.webdata import credentials
 
 @pytest.fixture
 def isolated(tmp_path, monkeypatch, fake_keyring):
-    """settings.json во временной папке + подставной keyring."""
     path = tmp_path / "settings.json"
     monkeypatch.setattr(app_settings, "DEFAULT_SETTINGS_PATH", path)
     return path
@@ -18,28 +17,47 @@ def isolated(tmp_path, monkeypatch, fake_keyring):
 
 def test_no_credentials_initially(isolated):
     assert credentials.has_credentials() is False
-    assert credentials.get_credentials() is None
+    assert credentials.load() is None
 
 
-def test_set_then_get_roundtrip(isolated):
-    credentials.set_credentials("me@example.com", "s3cret")
+def test_set_login_roundtrip(isolated):
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
     assert credentials.has_credentials() is True
-    assert credentials.get_credentials() == ("me@example.com", "s3cret")
-    # Email виден в настройках, пароль в них не попал.
-    assert app_settings.load().iracing_email == "me@example.com"
+    c = credentials.load()
+    assert (c.email, c.client_id, c.client_secret, c.refresh_token) == \
+        ("me@example.com", "cid", "sec", "RT")
+    # Email и client_id — в настройках; секрет и refresh в них не попали.
+    s = app_settings.load()
+    assert s.iracing_email == "me@example.com"
+    assert s.iracing_client_id == "cid"
 
 
-def test_clear_removes_both(isolated):
-    credentials.set_credentials("me@example.com", "s3cret")
-    credentials.clear_credentials()
+def test_password_is_never_stored(isolated):
+    # У модели вовсе нет ручки для пароля — фиксируем это как контракт.
+    assert not hasattr(credentials, "set_password")
+
+
+def test_rotate_refresh_token(isolated):
+    credentials.set_login("me@example.com", "cid", "sec", "RT1")
+    credentials.set_refresh_token("RT2")
+    assert credentials.load().refresh_token == "RT2"
+    # Остальное не тронуто.
+    assert credentials.load().client_secret == "sec"
+
+
+def test_missing_any_field_means_no_credentials(isolated):
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
+    credentials.clear_tokens()
+    assert credentials.has_credentials() is False   # нет refresh
+    assert credentials.load() is None
+    # client_id/secret/email при этом сохранены (для быстрого повторного входа).
+    assert app_settings.load().iracing_client_id == "cid"
+
+
+def test_clear_removes_everything(isolated):
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
+    credentials.clear()
     assert credentials.has_credentials() is False
-    assert credentials.get_credentials() is None
-    assert app_settings.load().iracing_email == ""
-
-
-def test_has_credentials_needs_both(isolated, fake_keyring):
-    # Только email, без пароля — не считается входом.
-    settings = app_settings.load()
-    settings.iracing_email = "me@example.com"
-    app_settings.save(settings)
-    assert credentials.has_credentials() is False
+    assert credentials.load() is None
+    s = app_settings.load()
+    assert s.iracing_email == "" and s.iracing_client_id == ""

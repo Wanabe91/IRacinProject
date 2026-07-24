@@ -7,8 +7,20 @@ from fastapi.testclient import TestClient
 
 from conftest import build_ibt, synth_session
 from iracing_coach import api, db, ingest, settings as app_settings
-from iracing_coach.webdata import auth, client as webdata_client, credentials
+from iracing_coach.webdata import auth, client as webdata_client, credentials, oauth
 from fakes import FakeIrClient
+
+#: Тело логина по умолчанию для тестов, которым не важны конкретные значения.
+LOGIN_BODY = {"email": "me@example.com", "password": "pw",
+              "client_id": "cid", "client_secret": "sec"}
+
+
+def _stub_login(monkeypatch, fake_client=None):
+    """Подменяет OAuth-обмен (`password_grant`) и SDK-клиент (`build_client`),
+    чтобы `auth.login` проходил без сети и без настоящей учётки iRacing."""
+    monkeypatch.setattr(auth._oauth, "password_grant",
+                         lambda e, p, ci, cs: oauth.TokenResponse("AT", 600, "RT", 604800))
+    monkeypatch.setattr(auth._client_mod, "build_client", lambda at: fake_client or FakeIrClient())
 
 
 @pytest.fixture
@@ -43,11 +55,10 @@ def test_open_routes_stay_open(client):
 
 
 def test_login_success_authorises_and_syncs(client, monkeypatch):
-    fake = FakeIrClient()
-    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: fake)
+    _stub_login(monkeypatch)
     synced = {}
     monkeypatch.setattr(api, "_background_sync", lambda: synced.setdefault("ran", True))
-    resp = client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    resp = client.post("/api/auth/login", json=LOGIN_BODY)
     assert resp.status_code == 200 and resp.json()["ok"] is True
     assert credentials.has_credentials() is True
     assert client.get("/api/sessions").status_code == 200  # теперь пускает
@@ -55,39 +66,64 @@ def test_login_success_authorises_and_syncs(client, monkeypatch):
 
 
 def test_login_failure_is_401(client, monkeypatch):
-    def boom(e, p):
+    def boom(e, p, ci, cs):
         raise webdata_client.WebDataError("bad login")
 
-    monkeypatch.setattr(auth._client_mod, "authenticate", boom)
-    resp = client.post("/api/auth/login", json={"email": "me@example.com", "password": "x"})
+    monkeypatch.setattr(auth._oauth, "password_grant", boom)
+    resp = client.post("/api/auth/login", json={**LOGIN_BODY, "password": "x"})
     assert resp.status_code == 401
     assert credentials.has_credentials() is False
 
 
+def test_login_422_when_field_missing(client):
+    resp = client.post("/api/auth/login", json={**LOGIN_BODY, "client_id": ""})
+    assert resp.status_code == 422
+
+
+def test_login_forwards_all_four_fields(client, monkeypatch):
+    seen = {}
+
+    def fake_login(email, password, client_id, client_secret):
+        seen.update(email=email, password=password,
+                    client_id=client_id, client_secret=client_secret)
+
+    monkeypatch.setattr("iracing_coach.webdata.auth.login", fake_login)
+    monkeypatch.setattr("iracing_coach.api._background_sync", lambda: None)
+
+    resp = client.post("/api/auth/login", json={
+        "email": " me@example.com ", "password": "pw",
+        "client_id": " cid ", "client_secret": "sec",
+    })
+    assert resp.status_code == 200 and resp.json() == {"ok": True}
+    assert seen == {"email": "me@example.com", "password": "pw",
+                    "client_id": "cid", "client_secret": "sec"}
+
+
 def test_status_reports_state(client, monkeypatch):
-    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
-    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    _stub_login(monkeypatch)
+    client.post("/api/auth/login", json=LOGIN_BODY)
     body = client.get("/api/auth/status").json()
     assert body["authenticated"] is True
     assert body["email"] == "me@example.com"
+    assert body["client_id"] == "cid"
 
 
 def test_logout_clears(client, monkeypatch):
-    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
-    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    _stub_login(monkeypatch)
+    client.post("/api/auth/login", json=LOGIN_BODY)
     assert client.post("/api/auth/logout").json()["ok"] is True
     assert credentials.has_credentials() is False
 
 
 def _authorise(client, monkeypatch):
-    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
-    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    _stub_login(monkeypatch)
+    client.post("/api/auth/login", json=LOGIN_BODY)
 
 
 def test_catalog_cars_empty_when_unsynced(client, monkeypatch):
-    monkeypatch.setattr(auth._client_mod, "authenticate", lambda e, p: FakeIrClient())
+    _stub_login(monkeypatch)
     monkeypatch.setattr(api, "_background_sync", lambda: None)  # Prevent sync on login
-    client.post("/api/auth/login", json={"email": "me@example.com", "password": "pw"})
+    client.post("/api/auth/login", json=LOGIN_BODY)
     resp = client.get("/api/catalog/cars")
     assert resp.status_code == 200 and resp.json() == []
 

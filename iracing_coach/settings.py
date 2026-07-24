@@ -33,9 +33,12 @@ class AppSettings:
     default_ideal_scope: str = "all"
     #: Запускать analyse автоматически после импорта.
     auto_analyse: bool = True
-    #: Учётка iRacing онлайн-слоя. Email — не секрет, лежит здесь; пароль — в
-    #: OS credential store (webdata/credentials.py). Пусто — вход не выполнен.
+    #: Учётка iRacing онлайн-слоя. Email — не секрет, лежит здесь; пароль
+    #: не хранится вовсе (OAuth2), client_secret и refresh_token — в keyring
+    #: (webdata/credentials.py). Пусто — вход не выполнен.
     iracing_email: str = ""
+    #: OAuth2 client_id приложения iRacing. Не секрет — лежит здесь рядом с email.
+    iracing_client_id: str = ""
     #: ISO-время последней успешной синхронизации онлайн-кэша (webdata/sync.py).
     last_sync: str = ""
 

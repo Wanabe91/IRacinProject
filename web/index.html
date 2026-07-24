@@ -337,6 +337,14 @@
              style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
       <input v-model="password" type="password" placeholder="password"
              style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
+      <input v-model="clientId" type="text" placeholder="client ID"
+             autocomplete="off" required
+             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
+      <input v-model="clientSecret" type="password" placeholder="client secret"
+             autocomplete="off" required
+             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
+      <p class="card-note" style="margin-top:8px">Client ID и Secret — из приложения OAuth2 в личном
+        кабинете iRacing (Account → OAuth2 Applications).</p>
       <button :disabled="busy" type="submit"
               style="margin-top:12px;padding:10px 16px;border-radius:8px;cursor:pointer">
         {{ busy ? '…' : 'Enter' }}
@@ -363,7 +371,8 @@
 <script>
   const { createApp } = Vue;
   createApp({
-    data() { return { authenticated: false, email: '', password: '', busy: false, error: '' }; },
+    data() { return { authenticated: false, email: '', password: '',
+                      clientId: '', clientSecret: '', busy: false, error: '' }; },
     async mounted() {
       const r = await fetch('/api/auth/status');
       this.authenticated = r.ok && (await r.json()).authenticated;
@@ -374,7 +383,9 @@
         try {
           const r = await fetch('/api/auth/login', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: this.email, password: this.password }),
+            body: JSON.stringify({ email: this.email, password: this.password,
+                                   client_id: this.clientId,
+                                   client_secret: this.clientSecret }),
           });
           if (r.ok) { window.location.href = '/analysis'; return; }
           const body = await r.json().catch(() => ({}));
