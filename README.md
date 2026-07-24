@@ -108,7 +108,11 @@ OpenAI-совместимый эндпоинт, включая локальну�
 uv run iracing-coach engineer <session_id>
 ```
 
-Профиль пилота — на `/settings` и `/profile`.
+Профиль пилота и онлайн-каталог iRacing (машины, трассы, карьера) — на
+`/settings` и `/profile`, синхронизация командой `sync`. Вход в iRacing идёт по
+OAuth2: на странице входа вводятся email, пароль и Client ID/Secret приложения
+из личного кабинета iRacing (Account → OAuth2 Applications). Пароль нигде не
+сохраняется — дальше работает одноразовый refresh-токен в OS credential store.
 
 ## Быстрый старт
 
@@ -142,7 +146,7 @@ uv run iracing-coach analyse              # повороты, эталоны, п
 uv run iracing-coach reparse              # перечитать сетап и каналы инженера из уже импортированных .ibt
 uv run iracing-coach engineer <id>        # разбор сессии инженером по сетапу (нужны настройки провайдера)
 uv run iracing-coach stats                # сводка по накопленной базе
-uv run iracing-coach sync                 # синхронизировать онлайн-кэш iRacing (нужна учётка)
+uv run iracing-coach sync                 # синхронизировать онлайн-кэш iRacing (нужен вход OAuth2)
 uv run pytest                             # тесты
 ```
 
