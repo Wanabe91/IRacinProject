@@ -128,6 +128,48 @@ def cmd_engineer(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_live(args: argparse.Namespace) -> int:
+    """Живой стратег headless: гоняет тот же движок, печатает подсказки в stdout.
+
+    `--replay <path.ibt>` проигрывает файл (разработка/демо без сима); без него —
+    живой сим через IrsdkSource. Account-free, как весь локальный CLI. Голос
+    подключится позже тем же AdviceChannel.
+    """
+    from .realtime import source as live_source
+    from .realtime.engine import Engine
+
+    if args.replay:
+        src = live_source.ReplaySource(args.replay, interval_s=args.interval)
+    else:
+        src = live_source.IrsdkSource()
+        if not src.connected():
+            print("сим не запущен — нечего слушать (или укажи --replay)", file=sys.stderr)
+            return 1
+
+    eng = Engine(src)
+    sub = eng.subscribe()
+    eng.start()
+    while True:
+        try:
+            frame = sub.get(timeout=5.0)
+        except Exception:  # noqa: BLE001 — таймаут очереди: живой поток мог замолчать
+            if eng.finished:
+                break
+            continue
+        if frame["type"] == "telemetry":
+            print(
+                f"топливо {frame['fuel']:.1f} л | круг {frame['lap_completed']}"
+                f" | осталось {frame['laps_remain']}"
+                f" | последний {frame['last_lap_time']:.3f}"
+            )
+        elif frame["type"] == "advice":
+            print(f"  » {frame['text']}")
+        elif frame["type"] == "status" and frame.get("phase") == "finished":
+            print("стинт завершён")
+            break
+    return 0
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
     """Синхронизация онлайн-кэша: каталоги, ассеты, профиль пилота.
 
@@ -264,6 +306,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="конкретный вопрос инженеру; без него — общий разбор машины",
     )
     eng.set_defaults(func=cmd_engineer)
+
+    live = sub.add_parser("live", help="живой топливный стратег (сим или --replay)")
+    live.add_argument("--replay", default=None, help="проиграть .ibt вместо живого сима")
+    live.add_argument(
+        "--interval", type=float, default=0.0,
+        help="пауза между кадрами реплея, с (0 — максимально быстро)",
+    )
+    live.set_defaults(func=cmd_live)
     return parser
 
 
