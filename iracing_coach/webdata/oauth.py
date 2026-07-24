@@ -21,7 +21,7 @@ import requests
 #: Единая точка выдачи токенов (официальная документация iRacing).
 TOKEN_URL = "https://oauth.iracing.com/oauth2/token"
 
-#: Запас до истечения access-токена, чтобы не отдать почти протухший (сек).
+#: Таймаут HTTP-запроса к /token (сек).
 _TIMEOUT_S = 10.0
 
 
@@ -52,3 +52,61 @@ def mask(secret: str, identifier: str) -> str:
     normalized = identifier.strip().lower()
     digest = hashlib.sha256(f"{secret}{normalized}".encode("utf-8")).digest()
     return base64.b64encode(digest).decode("ascii")
+
+
+def _post(data: dict[str, str]) -> TokenResponse:
+    """POST form-encoded к /token, разбор ответа в TokenResponse.
+
+    `invalid_grant` -> `InvalidGrantError`; прочие не-200 и сетевые сбои ->
+    `WebDataError`. В текст ошибки уходит только код и поле `error`, но никогда
+    само `data` (там маскированные пароль/секрет/refresh-токен)."""
+    try:
+        r = requests.post(TOKEN_URL, data=data, timeout=_TIMEOUT_S)
+    except requests.RequestException as exc:
+        # Только тип исключения, без repr(data).
+        raise WebDataError(f"сеть iRacing недоступна: {type(exc).__name__}") from None
+
+    if r.status_code != 200:
+        error = ""
+        try:
+            error = str(r.json().get("error", ""))
+        except ValueError:
+            error = ""
+        if error == "invalid_grant":
+            raise InvalidGrantError("iRacing отклонил учётку/refresh (invalid_grant)")
+        raise WebDataError(f"iRacing /token вернул {r.status_code} ({error or 'без кода'})")
+
+    body = r.json()
+    access_token = body.get("access_token")
+    if not access_token:
+        raise WebDataError("iRacing /token не вернул access_token")
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=int(body.get("expires_in", 0)),
+        refresh_token=body.get("refresh_token"),
+        refresh_token_expires_in=body.get("refresh_token_expires_in"),
+    )
+
+
+def password_grant(email: str, password: str, client_id: str,
+                   client_secret: str) -> TokenResponse:
+    """`grant_type=password_limited`. Пароль и секрет уходят маскированными."""
+    return _post({
+        "grant_type": "password_limited",
+        "client_id": client_id,
+        "client_secret": mask(client_secret, client_id),
+        "username": email.strip(),
+        "password": mask(password, email),
+        "scope": "iracing.auth",
+    })
+
+
+def refresh_grant(refresh_token: str, client_id: str,
+                  client_secret: str) -> TokenResponse:
+    """`grant_type=refresh_token`. Refresh одноразовый — ответ несёт новый."""
+    return _post({
+        "grant_type": "refresh_token",
+        "client_id": client_id,
+        "client_secret": mask(client_secret, client_id),
+        "refresh_token": refresh_token,
+    })
