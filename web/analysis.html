@@ -699,23 +699,37 @@
 
     <div class="panel">
       <div class="panel-title" style="margin-bottom:12px">Turns &amp; Consistency</div>
-      <div class="turn-head">
-        <span>Turn</span><span class="num">Best</span><span class="num">Delta</span>
-      </div>
-      <div class="turn-rows">
-        <div v-if="!turnRows.length" class="placeholder">{{ turnsPlaceholder }}</div>
-        <div v-for="t in turnRows" :key="t.turn_no" class="turn-row">
-          <span class="turn-name">Turn {{ t.turn_no }}</span>
-          <span class="turn-best num">{{ t.best == null ? '—' : fmtNum(t.best) }}</span>
-          <span class="turn-delta num" :style="{ color: t.delta_s > 0 ? 'var(--bad)' : 'var(--good)' }">
-            {{ fmtDelta(t.delta_s) }}
-          </span>
+      <!-- Карта трассы (Task 14) — единственный намеренный внешний запрос
+           проекта: слои active/turns тянутся с CDN iRacing, см. спеку
+           "Осознанные отступления от прежних инвариантов". Стоит рядом с
+           таблицей поворотов, а не вместо неё. -->
+      <div style="display:flex;gap:14px;align-items:flex-start">
+        <div v-if="trackMap" class="track-map" style="position:relative;min-width:280px">
+          <img :src="trackMap.base + trackMap.layers.active" alt="track"
+               style="width:100%;display:block" loading="lazy">
+          <img :src="trackMap.base + trackMap.layers.turns" alt="turn numbers"
+               style="position:absolute;inset:0;width:100%" loading="lazy">
         </div>
-      </div>
-      <div class="tiles">
-        <div class="tile"><div class="tile-value">{{ consistency }}</div><div class="tile-label">Consistency</div></div>
-        <div class="tile"><div class="tile-value">{{ topSpeed }}</div><div class="tile-label">Top km/h</div></div>
-        <div class="tile"><div class="tile-value good">{{ idealGain }}</div><div class="tile-label">Ideal gain</div></div>
+        <div style="flex:1;min-width:0">
+          <div class="turn-head">
+            <span>Turn</span><span class="num">Best</span><span class="num">Delta</span>
+          </div>
+          <div class="turn-rows">
+            <div v-if="!turnRows.length" class="placeholder">{{ turnsPlaceholder }}</div>
+            <div v-for="t in turnRows" :key="t.turn_no" class="turn-row">
+              <span class="turn-name">Turn {{ t.turn_no }}</span>
+              <span class="turn-best num">{{ t.best == null ? '—' : fmtNum(t.best) }}</span>
+              <span class="turn-delta num" :style="{ color: t.delta_s > 0 ? 'var(--bad)' : 'var(--good)' }">
+                {{ fmtDelta(t.delta_s) }}
+              </span>
+            </div>
+          </div>
+          <div class="tiles">
+            <div class="tile"><div class="tile-value">{{ consistency }}</div><div class="tile-label">Consistency</div></div>
+            <div class="tile"><div class="tile-value">{{ topSpeed }}</div><div class="tile-label">Top km/h</div></div>
+            <div class="tile"><div class="tile-value good">{{ idealGain }}</div><div class="tile-label">Ideal gain</div></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -867,6 +881,7 @@ createApp({
     const ideal = ref(null);
     const trace = ref(null);
     const refTrace = ref(null);
+    const trackMap = ref(null);
 
     // Загрузчики ниже ошибки поштучно не ловят: любая непойманная — поломка, и
     // место ей одно, в баннере наверху. Молча гасить их нельзя — так пустой
@@ -917,7 +932,7 @@ createApp({
 
     watch(lapId, async (id) => {
       const seq = ++lapSeq;
-      detail.value = comparison.value = trace.value = refTrace.value = null;
+      detail.value = comparison.value = trace.value = refTrace.value = trackMap.value = null;
       error.value = null;
       if (id == null) return;
 
@@ -930,6 +945,7 @@ createApp({
       detail.value = d;
       comparison.value = c;
       trace.value = t;
+      trackMap.value = d.track_map;
 
       if (c) {
         const r = await get(`/api/laps/${c.reference_lap_id}/trace?channels=Speed`);
@@ -1249,7 +1265,7 @@ createApp({
     return {
       error,
       sessions, sessionId, laps, lapId, idealScope,
-      session, lap, findings, metrics, metricCount,
+      session, lap, findings, metrics, metricCount, trackMap,
       refLabel, losing, losingClass, lineToLine,
       turnRows, turnsPlaceholder, idealSegments, idealSummary, idealGain,
       consistency, topSpeed,
