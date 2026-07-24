@@ -312,7 +312,7 @@
     <a class="nav-link" href="/settings">Settings</a>
   </nav>
 
-  <div class="content">
+  <div class="content" id="app">
 
     <div class="brand">
       <!--
@@ -329,26 +329,61 @@
       <div class="brand-name">iRacing Coach</div>
     </div>
 
-    <div class="cards">
+    <!-- Гейт входа: пока нет сохранённой учётки — форма; после — карточки. -->
+    <form v-if="!authenticated" class="card" style="width:340px" @submit.prevent="submit">
+      <div class="card-eyebrow"><span>iRacing</span></div>
+      <div class="card-title">Sign in</div>
+      <input v-model="email" type="email" placeholder="email"
+             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
+      <input v-model="password" type="password" placeholder="password"
+             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
+      <button :disabled="busy" type="submit"
+              style="margin-top:12px;padding:10px 16px;border-radius:8px;cursor:pointer">
+        {{ busy ? '…' : 'Enter' }}
+      </button>
+      <div v-if="error" class="card-note" style="color:#ff8a8a">{{ error }}</div>
+    </form>
 
+    <div v-else class="cards">
       <div class="card card-soon" aria-disabled="true">
-        <div class="card-eyebrow">
-          <span class="card-dot"></span>
-          <span>Live — soon</span>
-        </div>
+        <div class="card-eyebrow"><span class="card-dot"></span><span>Live — soon</span></div>
         <div class="card-title">Live Telemetry</div>
         <div class="card-note">Real-time inputs, delta &amp; racing line while you drive</div>
       </div>
-
       <a class="card" href="/analysis">
         <div class="card-eyebrow"><span>Review</span></div>
         <div class="card-title">Previous Runs Analysis</div>
         <div class="card-note">Break down past sessions, laps &amp; consistency</div>
       </a>
-
     </div>
 
   </div>
 </div>
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script>
+  const { createApp } = Vue;
+  createApp({
+    data() { return { authenticated: false, email: '', password: '', busy: false, error: '' }; },
+    async mounted() {
+      const r = await fetch('/api/auth/status');
+      this.authenticated = r.ok && (await r.json()).authenticated;
+    },
+    methods: {
+      async submit() {
+        this.busy = true; this.error = '';
+        try {
+          const r = await fetch('/api/auth/login', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: this.email, password: this.password }),
+          });
+          if (r.ok) { window.location.href = '/analysis'; return; }
+          const body = await r.json().catch(() => ({}));
+          this.error = body.detail || 'вход не удался';
+        } catch (e) { this.error = String(e); }
+        finally { this.busy = false; }
+      },
+    },
+  }).mount('#app');
+</script>
 </body>
 </html>
