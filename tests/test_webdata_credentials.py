@@ -61,3 +61,24 @@ def test_clear_removes_everything(isolated):
     assert credentials.load() is None
     s = app_settings.load()
     assert s.iracing_email == "" and s.iracing_client_id == ""
+
+
+def test_set_refresh_expiry_roundtrip(isolated):
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
+    credentials.set_refresh_expiry("2026-08-01T00:00:00+00:00")
+    assert app_settings.load().iracing_refresh_expires_at == "2026-08-01T00:00:00+00:00"
+
+
+def test_clear_tokens_also_clears_expiry(isolated):
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
+    credentials.set_refresh_expiry("2026-08-01T00:00:00+00:00")
+    credentials.clear_tokens()
+    # Refresh стёрт -> прежний срок жизни больше не актуален.
+    assert app_settings.load().iracing_refresh_expires_at == ""
+
+
+def test_clear_also_clears_expiry(isolated):
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
+    credentials.set_refresh_expiry("2026-08-01T00:00:00+00:00")
+    credentials.clear()
+    assert app_settings.load().iracing_refresh_expires_at == ""

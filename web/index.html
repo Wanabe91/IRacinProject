@@ -233,6 +233,19 @@
     letter-spacing: .3px;
   }
 
+  /* Второй путь для тех, кто без учётки: вход остаётся опцией для
+     онлайн-обогащения, а не обязательным шлюзом к локальному анализу. */
+  .skip-link {
+    font-family: var(--body);
+    font-size: 14px;
+    color: var(--ink-dim);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    animation: rise 1s ease .2s both;
+  }
+  .skip-link:hover,
+  .skip-link:focus-visible { color: var(--ink); }
+
   @keyframes driftA {
     0%   { transform: scale(1.15) translate(0, 0); }
     50%  { transform: scale(1.25) translate(-3%, -2%); }
@@ -270,7 +283,8 @@
     .backdrop-sheen,
     .sweep,
     .brand,
-    .cards {
+    .cards,
+    .skip-link {
       animation: none;
     }
     .sweep { opacity: .25; }
@@ -350,6 +364,9 @@
         {{ busy ? '…' : 'Enter' }}
       </button>
       <div v-if="error" class="card-note" style="color:#ff8a8a">{{ error }}</div>
+      <a class="skip-link" href="/analysis" style="display:inline-block;margin-top:14px">
+        Открыть анализ без входа &rarr;
+      </a>
     </form>
 
     <div v-else class="cards">

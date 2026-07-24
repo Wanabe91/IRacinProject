@@ -39,14 +39,34 @@ def client(tmp_path, monkeypatch, fake_keyring):
     auth.reset()
 
 
-def test_protected_api_401_without_credentials(client):
-    assert client.get("/api/sessions").status_code == 401
+def test_local_api_open_without_credentials(client):
+    """Локальные ручки читают кэш и не требуют учётки iRacing — гейт снят."""
+    assert client.get("/api/sessions").status_code == 200
 
 
-def test_page_redirects_without_credentials(client):
-    resp = client.get("/analysis")
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/"
+def test_catalog_open_without_credentials_and_empty(client):
+    """Каталог без учётки и без синхронизации — 200 и пустой список, не 401."""
+    assert client.get("/api/catalog/cars").json() == []
+    assert client.get("/api/catalog/tracks").json() == []
+
+
+def test_profile_open_without_credentials(client):
+    assert client.get("/api/profile").status_code == 200
+
+
+def test_pages_open_without_credentials(client):
+    """Страницы дашборда отдаются всегда, редиректа на / без учётки больше нет."""
+    for path in ("/analysis", "/profile", "/settings"):
+        resp = client.get(path)
+        assert resp.status_code == 200, path
+
+
+def test_sync_endpoint_503_when_offline_without_live_client(client, monkeypatch):
+    """Онлайн-ручка sync остаётся честно онлайн: без живого клиента — 503."""
+    _authorise(client, monkeypatch)
+    monkeypatch.setattr(auth, "client", lambda: None)
+    resp = client.post("/api/auth/sync")
+    assert resp.status_code == 503
 
 
 def test_open_routes_stay_open(client):

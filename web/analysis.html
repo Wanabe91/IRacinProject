@@ -208,6 +208,19 @@
     font-size: 14px;
   }
 
+  /* Не поломка — честная деградация: без учётки онлайн-каталог и профиль
+     недоступны, но локальные повороты/дельты ниже это не затрагивает. */
+  .info-banner {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(230, 181, 74, .5);
+    background: rgba(230, 181, 74, .1);
+    color: #e6b54a;
+    font-family: var(--body);
+    font-size: 14px;
+  }
+
   /* ---------- панели ---------- */
 
   .row { display: grid; gap: 14px; }
@@ -547,6 +560,12 @@
 
   <div class="error-banner" v-if="error">{{ error }}</div>
 
+  <div class="info-banner" v-if="showOfflineBanner">
+    Онлайн-каталог и профиль недоступны: регистрация OAuth2-приложений в iRacing
+    заморожена. Работаем по локальным данным — таблица поворотов и дельты ниже
+    считаются как обычно.
+  </div>
+
   <div class="topbar">
     <div class="topbar-left">
       <a class="back" href="/">&larr; iRacing Coach</a>
@@ -883,6 +902,14 @@ createApp({
     const refTrace = ref(null);
     const trackMap = ref(null);
 
+    // Статус входа для честной деградации: null, пока не узнали, потом объект
+    // /api/auth/status. Баннер молчит, пока состояние неизвестно, — иначе он
+    // мигал бы на каждой загрузке страницы до ответа сервера.
+    const authStatus = ref(null);
+    const showOfflineBanner = computed(
+      () => authStatus.value !== null && !(authStatus.value.authenticated && authStatus.value.online)
+    );
+
     // Загрузчики ниже ошибки поштучно не ловят: любая непойманная — поломка, и
     // место ей одно, в баннере наверху. Молча гасить их нельзя — так пустой
     // экран выдаёт себя за «данных нет».
@@ -920,6 +947,16 @@ createApp({
     // ---------- загрузка ----------
 
     onMounted(async () => {
+      // /api/auth/status всегда отвечает 200 (см. api.py), но статус входа —
+      // не критичные данные дашборда: сбой здесь ловим сами и не даём ему
+      // всплыть через unhandledrejection в error-баннер, иначе недоступность
+      // необязательного онлайн-обогащения выглядела бы как поломка страницы.
+      try {
+        authStatus.value = await get("/api/auth/status");
+      } catch (e) {
+        authStatus.value = { authenticated: false, online: false };
+      }
+
       sessions.value = (await get("/api/sessions")) || [];
       if (sessions.value.length) sessionId.value = sessions.value[0].id;
     });
@@ -1264,6 +1301,7 @@ createApp({
 
     return {
       error,
+      authStatus, showOfflineBanner,
       sessions, sessionId, laps, lapId, idealScope,
       session, lap, findings, metrics, metricCount, trackMap,
       refLabel, losing, losingClass, lineToLine,
