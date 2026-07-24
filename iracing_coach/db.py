@@ -28,13 +28,21 @@ CREATE TABLE IF NOT EXISTS tracks (
     display_name  TEXT NOT NULL,
     config        TEXT NOT NULL DEFAULT '',
     length_m      REAL NOT NULL DEFAULT 0,
-    num_turns     INTEGER NOT NULL DEFAULT 0
+    num_turns     INTEGER NOT NULL DEFAULT 0,
+    -- Связка с каталогом /data (v5). В конце таблицы: миграция добавляет ALTER
+    -- TABLE ADD COLUMN, а он дописывает колонки в хвост — свежая и мигрированная
+    -- базы обязаны совпасть по форме.
+    ir_track_id   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS cars (
     id            INTEGER PRIMARY KEY,
     ir_path       TEXT NOT NULL UNIQUE,
-    screen_name   TEXT NOT NULL
+    screen_name   TEXT NOT NULL,
+    -- Связка с каталогом /data (v5). В конце таблицы: миграция добавляет ALTER
+    -- TABLE ADD COLUMN, а он дописывает колонки в хвост — свежая и мигрированная
+    -- базы обязаны совпасть по форме.
+    ir_car_id     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -163,6 +171,39 @@ CREATE TABLE IF NOT EXISTS ai_messages (
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Каталог машин из /data/car/get (v5). `raw` — запись целиком, рядом с
+-- извлёнными колонками: показываем удобное, не теряя остального. Всё
+-- производное — `sync` пересобирает заменой.
+CREATE TABLE IF NOT EXISTS catalog_cars (
+    ir_car_id  INTEGER PRIMARY KEY,
+    dirpath    TEXT NOT NULL DEFAULT '',
+    name       TEXT NOT NULL DEFAULT '',
+    category   TEXT NOT NULL DEFAULT '',
+    raw        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS catalog_tracks (
+    ir_track_id INTEGER PRIMARY KEY,
+    dirpath     TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL DEFAULT '',
+    config      TEXT NOT NULL DEFAULT '',
+    category    TEXT NOT NULL DEFAULT '',
+    length_km   REAL NOT NULL DEFAULT 0,
+    corners     INTEGER NOT NULL DEFAULT 0,
+    map_base    TEXT NOT NULL DEFAULT '',
+    map_layers  TEXT NOT NULL DEFAULT '',
+    raw         TEXT NOT NULL DEFAULT ''
+);
+
+-- Официальный профиль пилота одним JSON-снимком: набор полей будет расти, и
+-- гонять миграцию под каждое — та же боль, из-за которой метрики в длинном
+-- формате. Ключ — cust_id аутентифицированного пилота.
+CREATE TABLE IF NOT EXISTS member_profile (
+    custid     INTEGER PRIMARY KEY,
+    snapshot   TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_laps_session ON laps(session_id);
 CREATE INDEX IF NOT EXISTS idx_findings_lap ON findings(lap_id);
 CREATE INDEX IF NOT EXISTS idx_turn_metrics_lap ON turn_metrics(lap_id);
@@ -180,7 +221,7 @@ DEFAULT_DB_PATH = Path("data/iracing.db")
 # Поэтому форма схемы пронумерована, номер лежит в самом файле базы
 # (`PRAGMA user_version`), а расхождение — явная ошибка, а не пустой ответ.
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 """Форма схемы, которую ждёт этот код."""
 
 BASELINE_VERSION = 1
@@ -388,10 +429,63 @@ def _add_driver_identity(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {decl}")
 
 
+# Форма таблиц онлайн-слоя на версии 5. Снимок скопирован, а не собран из
+# `SCHEMA`: шаг описывает переход к зафиксированной форме, и следующая правка
+# `SCHEMA` не должна задним числом менять его смысл.
+_WEBDATA_TABLES_V5 = """
+CREATE TABLE IF NOT EXISTS catalog_cars (
+    ir_car_id  INTEGER PRIMARY KEY,
+    dirpath    TEXT NOT NULL DEFAULT '',
+    name       TEXT NOT NULL DEFAULT '',
+    category   TEXT NOT NULL DEFAULT '',
+    raw        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS catalog_tracks (
+    ir_track_id INTEGER PRIMARY KEY,
+    dirpath     TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL DEFAULT '',
+    config      TEXT NOT NULL DEFAULT '',
+    category    TEXT NOT NULL DEFAULT '',
+    length_km   REAL NOT NULL DEFAULT 0,
+    corners     INTEGER NOT NULL DEFAULT 0,
+    map_base    TEXT NOT NULL DEFAULT '',
+    map_layers  TEXT NOT NULL DEFAULT '',
+    raw         TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS member_profile (
+    custid     INTEGER PRIMARY KEY,
+    snapshot   TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+# Колонки-связки к каталогу, добавляемые на версии 5.
+_CATALOG_LINK_COLUMNS = (
+    ("cars", "ir_car_id", "INTEGER NOT NULL DEFAULT 0"),
+    ("tracks", "ir_track_id", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+
+def _add_webdata_tables(conn: sqlite3.Connection) -> None:
+    """v4 -> v5: каталоги, профиль и колонки-связки онлайн-слоя.
+
+    Новые таблицы создаются штатно (`CREATE TABLE IF NOT EXISTS`), а связки —
+    через `ALTER TABLE ADD COLUMN` (nullable с дефолтом, перестройка не нужна,
+    как идентичность пилота в v4). Всё производное: наполнит `webdata.sync`.
+    """
+    conn.executescript(_WEBDATA_TABLES_V5)
+    for table, name, decl in _CATALOG_LINK_COLUMNS:
+        if name not in _columns(conn, table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (2, "разметка поворотов на связку трасса+машина", _turns_to_car_scope),
     (3, "таблицы ИИ-слоя: setups, ai_threads, ai_messages", _add_ai_tables),
     (4, "идентичность пилота на sessions", _add_driver_identity),
+    (5, "онлайн-слой: каталоги, профиль, колонки-связки", _add_webdata_tables),
 )
 """Шаги «до какой версии» -> «что сделать», по возрастанию версии.
 

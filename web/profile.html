@@ -117,6 +117,11 @@
   .lap-time { font-family: var(--display); font-weight: 700; font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
   .lap-date { font-size: 12px; color: var(--ink-dim); text-align: right; white-space: nowrap; }
 
+  .career-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+  .career-table td { padding: 7px 6px; font-size: 13px; color: #c9c9c9; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .career-table td:first-child { font-family: var(--display); font-weight: 600; color: var(--ink); letter-spacing: .5px; }
+  .career-table tr:last-child td { border-bottom: none; }
+
   .empty { color: #7a7a7a; font-size: 14px; padding: 8px 2px; }
   .banner { padding: 11px 14px; border-radius: 9px; background: rgba(255,45,45,.08); border: 1px solid rgba(255,45,45,.28); color: #e8a0a0; font-size: 13px; max-width: 1180px; margin: 0 auto; width: 100%; }
 
@@ -211,6 +216,25 @@
         </div>
       </div>
 
+      <div class="card" v-if="career">
+        <div class="card-title" style="margin-bottom:6px">Official Career</div>
+        <table class="career-table">
+          <tr v-for="c in (career.career && career.career.stats) || []" :key="c.category">
+            <td>{{ c.category }}</td>
+            <td>{{ c.starts }} starts</td>
+            <td>{{ c.wins }} wins</td>
+            <td>avg {{ c.avg_finish_position }}</td>
+          </tr>
+        </table>
+        <div class="empty" v-if="!((career.career && career.career.stats) || []).length">No official career stats yet.</div>
+        <template v-if="iratingTrend">
+          <div class="card-title" style="margin:10px 0 6px">iRating Trend</div>
+          <svg viewBox="0 0 300 80" width="100%" height="80" aria-label="iRating trend">
+            <polyline :points="iratingTrend" fill="none" stroke="#7fd1ff" stroke-width="2"/>
+          </svg>
+        </template>
+      </div>
+
       <div class="card">
         <div class="laps-head">
           <div class="card-title">Personal Best Laps</div>
@@ -257,6 +281,7 @@ createApp({
     const favorites = reactive({ track: null, car: null });
     const skills = ref([]);
     const bestLaps = ref([]);
+    const career = ref(null);
 
     const initials = computed(() => {
       const parts = (driver.name || "").replace(/["':]/g, " ").split(/\s+/).filter(Boolean);
@@ -290,6 +315,18 @@ createApp({
       };
     });
 
+    // Спарклайн iRating: точки нормированы в 0..300 x 0..80 (viewBox svg), без внешних либ.
+    const iratingTrend = computed(() => {
+      const data = career.value && career.value.irating_trend && career.value.irating_trend.data;
+      if (!data || !data.length) return "";
+      const xs = data.map((_, i) => i / (data.length - 1 || 1));
+      const vals = data.map(d => d.value);
+      const lo = Math.min(...vals), hi = Math.max(...vals) || 1;
+      return data.map((d, i) =>
+        `${(xs[i] * 300).toFixed(1)},${(80 - (d.value - lo) / (hi - lo || 1) * 76).toFixed(1)}`
+      ).join(" ");
+    });
+
     onMounted(async () => {
       try {
         const data = await get("/api/profile");
@@ -298,14 +335,15 @@ createApp({
         favorites.car = data.favorites.car;
         skills.value = data.skills;
         bestLaps.value = data.best_laps;
+        career.value = data.career || null;
         loaded.value = true;
       } catch (err) {
         error.value = "Could not load profile: " + err.message;
       }
     });
 
-    return { loaded, error, driver, favorites, skills, bestLaps,
-             initials, subtitle, iratingText, trackTag, radar };
+    return { loaded, error, driver, favorites, skills, bestLaps, career,
+             initials, subtitle, iratingText, trackTag, radar, iratingTrend };
   },
 }).mount("#app");
 </script>

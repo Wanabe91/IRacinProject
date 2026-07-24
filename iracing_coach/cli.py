@@ -127,6 +127,40 @@ def cmd_engineer(args: argparse.Namespace) -> int:
     return 0
 
 
+def _webdata_authenticate(email: str, password: str) -> object:
+    """Косвенность для теста: реальный вход в iRacing через webdata.client."""
+    from .webdata import client
+    return client.authenticate(email, password)
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    """Синхронизация онлайн-кэша: каталоги, ассеты, профиль пилота.
+
+    Пишущий путь — мигрирует базу штатно. Нет учётки → инструкция и код 2; нет
+    сети/провал входа → код 1, кэш не тронут.
+    """
+    from .webdata import client as webdata_client, credentials, sync as webdata_sync
+
+    creds = credentials.get_credentials()
+    if creds is None:
+        print("нет учётки iRacing: войди через дашборд или задай её в настройках",
+              file=sys.stderr)
+        return 2
+    try:
+        live = _webdata_authenticate(*creds)
+    except webdata_client.WebDataError as exc:
+        print(f"вход в iRacing не удался: {exc}", file=sys.stderr)
+        return 1
+
+    result = webdata_sync.sync(live, db_path=args.db)
+    print(
+        f"машин {result.cars} (связано {result.matched_cars}),"
+        f" трасс {result.tracks} (связано {result.matched_tracks}),"
+        f" профиль {'да' if result.profile else 'нет'}"
+    )
+    return 0
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     conn = db.connect(args.db)
     rows = conn.execute(
@@ -196,6 +230,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     stats = sub.add_parser("stats", help="что накоплено в базе")
     stats.set_defaults(func=cmd_stats)
+
+    syncer = sub.add_parser("sync", help="синхронизировать онлайн-кэш iRacing (нужна учётка)")
+    syncer.set_defaults(func=cmd_sync)
 
     eng = sub.add_parser("engineer", help="разбор сессии инженером по сетапу (нужен ai.toml)")
     eng.add_argument("session_id", type=int, help="id сессии (см. дашборд или базу)")

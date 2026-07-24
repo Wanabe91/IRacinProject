@@ -25,6 +25,7 @@ uv run pytest tests/test_laps.py::test_name -v   # один тест
 uv run iracing-coach import [путь]         # импорт .ibt (файл или папка), по умолчанию Documents/iRacing/telemetry
 uv run iracing-coach analyse               # пересчитать повороты/эталоны/подсказки без нового импорта
 uv run iracing-coach stats                 # сводка по базе
+uv run iracing-coach sync                   # синхронизировать онлайн-кэш iRacing (нужна учётка)
 uv run uvicorn iracing_coach.api:app --reload --port 8712   # HTTP API + дашборд (см. .claude/launch.json)
 ```
 
@@ -182,6 +183,26 @@ npm-тулчейн ради двух страниц окупается плох�
 Статика отдаётся из `web/` по `/static`, а сами страницы — отдельными
 маршрутами (`/`, `/analysis`), поэтому ссылки на ассеты в них абсолютные
 (`/static/...`): относительные отсчитывались бы от маршрута, а не от `web/`.
+
+### Онлайн-слой: webdata/ ([webdata/](iracing_coach/webdata/))
+
+`webdata/` — строго надстроечный пакет, по образцу `ai/`: ядро (`ingest.py`,
+`ibt.py`, локальный CLI-анализ) его не импортирует и не знает о нём, а SDK
+`iracingdataapi` подгружается лениво изнутри `client.py`, а не на импорте
+пакета — оба инварианта проверяет Task 16 (`uv run python -c "import
+iracing_coach.ingest, iracing_coach.ibt; …"` и то же для `api.py`). Учётка
+хранится через `keyring` (`credentials.py`), тем же способом, что и ключ
+LLM-провайдера в `ai/config.py`.
+
+Вход — мягкий шлюз, а не жёсткая блокировка: `auth.client()` при отсутствующей
+учётке или недоступном iRacing отдаёт `None` вместо исключения, и
+HTTP-читатели (`/api/catalog/*`, `/api/profile`) деградируют до того, что уже
+есть в базе, а не падают. `sync.py` тянет каталог машин/трасс и профиль
+пилота через живой клиент и складывает их в БД (схема v5); `match.py`
+сопоставляет онлайн-каталог с локальными `tracks`/`cars` по имени. CLI-команда
+`sync` (см. `cli.py:cmd_sync`) — единственный путь записи из этого слоя и
+единственное место, где CLI вообще касается учётки; остальной CLI (`import`,
+`analyse`, `stats`) как был, так и остался account-free.
 
 ### Windows-специфика
 

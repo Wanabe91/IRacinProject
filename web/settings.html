@@ -234,6 +234,30 @@
 
   <div class="grid" v-if="loaded">
 
+    <!-- IRACING CONNECTION -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-dot" :class="auth.online ? 'accent' : 'muted'"></span>
+        <span class="card-title">iRacing</span>
+      </div>
+
+      <div class="pill" :class="auth.authenticated ? (auth.online ? 'ok' : 'bad') : 'neutral'">
+        <span class="led"></span>
+        <span v-if="auth.authenticated">Вошёл как {{ auth.email }} · {{ auth.online ? 'online' : 'offline' }}</span>
+        <span v-else>Не выполнен вход</span>
+      </div>
+
+      <span class="hint" v-if="auth.last_sync">Последняя синхронизация: {{ auth.last_sync }}</span>
+
+      <div class="row">
+        <button class="mini-btn" :disabled="syncing" @click="doSync">
+          {{ syncing ? '…' : 'Синхронизировать' }}
+        </button>
+        <button class="mini-btn" @click="doLogout">Выйти</button>
+      </div>
+      <span class="hint" v-if="syncMsg">{{ syncMsg }}</span>
+    </div>
+
     <!-- AI PROVIDER -->
     <div class="card">
       <div class="card-head">
@@ -407,6 +431,37 @@ createApp({
       default_ideal_scope: "all", auto_analyse: true,
     });
 
+    const auth = reactive({ authenticated: false, email: "", online: false, last_sync: null });
+    const syncing = ref(false);
+    const syncMsg = ref("");
+
+    async function loadAuth() {
+      try {
+        Object.assign(auth, await fetchJson("/api/auth/status"));
+      } catch (err) {
+        // статус иРейсинга не блокирует остальную страницу настроек
+      }
+    }
+
+    async function doSync() {
+      syncing.value = true;
+      syncMsg.value = "";
+      try {
+        const body = await fetchJson("/api/auth/sync", { method: "POST" });
+        syncMsg.value = `машин ${body.cars}, трасс ${body.tracks}`;
+      } catch (err) {
+        syncMsg.value = err.message;
+      } finally {
+        await loadAuth();
+        syncing.value = false;
+      }
+    }
+
+    async function doLogout() {
+      await fetchJson("/api/auth/logout", { method: "POST" });
+      window.location.href = "/";
+    }
+
     async function loadSettings() {
       try {
         const data = await fetchJson("/api/settings");
@@ -500,10 +555,11 @@ createApp({
       }
     }
 
-    onMounted(loadSettings);
+    onMounted(() => { loadSettings(); loadAuth(); });
     return { loaded, loadError, busy, saved, telemetryDefault, telemetry_valid,
              provider, app, checkTelemetry, saveAll,
-             showKey, testStatus, testError, testProvider, clearKey };
+             showKey, testStatus, testError, testProvider, clearKey,
+             auth, syncing, syncMsg, doSync, doLogout };
   },
 }).mount("#app");
 </script>

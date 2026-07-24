@@ -142,6 +142,7 @@ uv run iracing-coach analyse              # повороты, эталоны, п
 uv run iracing-coach reparse              # перечитать сетап и каналы инженера из уже импортированных .ibt
 uv run iracing-coach engineer <id>        # разбор сессии инженером по сетапу (нужны настройки провайдера)
 uv run iracing-coach stats                # сводка по накопленной базе
+uv run iracing-coach sync                 # синхронизировать онлайн-кэш iRacing (нужна учётка)
 uv run pytest                             # тесты
 ```
 

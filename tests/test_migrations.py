@@ -441,3 +441,35 @@ def test_api_works_on_current_schema(tmp_path, monkeypatch):
     db.connect(path).close()
     monkeypatch.setattr(db, "DEFAULT_DB_PATH", path)
     assert api.sessions() == []
+
+
+# -- миграция v4 -> v5 -------------------------------------------------------
+
+
+def test_old_database_gains_webdata_tables_and_columns(tmp_path):
+    """Полный путь v1 -> v5: каталоги, профиль и колонки-связки появляются."""
+    path = make_v1_db(tmp_path / "old.db")
+    db.connect(path).close()
+
+    conn = _raw(path)
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    car_cols = db._columns(conn, "cars")
+    track_cols = db._columns(conn, "tracks")
+    conn.close()
+    assert {"catalog_cars", "catalog_tracks", "member_profile"} <= tables
+    assert "ir_car_id" in car_cols
+    assert "ir_track_id" in track_cols
+
+
+def test_v5_migration_preserves_manual_turns(tmp_path):
+    """Пилотская разметка (source='manual') переживает путь до v5."""
+    path = make_v1_db(tmp_path / "old.db")
+    db.connect(path).close()
+    conn = _raw(path)
+    turn = conn.execute("SELECT * FROM turns WHERE id = 11").fetchone()
+    conn.close()
+    assert turn["source"] == "manual"
+    assert turn["turn_no"] == 2

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import statistics
 from datetime import datetime
@@ -226,11 +227,31 @@ def skills(conn: sqlite3.Connection) -> list[dict]:
     return [{"name": name, "value": round(value)} for name, value in axes if value is not None]
 
 
+# -- онлайн-карьера ----------------------------------------------------------
+
+
+def career_snapshot(conn: sqlite3.Connection) -> dict | None:
+    """Онлайн-снимок карьеры из member_profile (самый свежий). None — нет данных.
+
+    Слияние офлайн+онлайн — на бэкенде: страница получает единый объект.
+    """
+    row = conn.execute(
+        "SELECT snapshot FROM member_profile ORDER BY fetched_at DESC LIMIT 1"
+    ).fetchone()
+    if row is None or not row["snapshot"]:
+        return None
+    try:
+        return json.loads(row["snapshot"])
+    except (json.JSONDecodeError, TypeError):
+        return None
+
+
 def build(conn: sqlite3.Connection) -> dict:
-    """Полный профиль для страницы."""
+    """Полный профиль для страницы: офлайн-скиллы плюс онлайн-карьера, если есть."""
     return {
         "driver": driver_identity(conn),
         "favorites": favorites(conn),
         "skills": skills(conn),
         "best_laps": best_laps(conn),
+        "career": career_snapshot(conn),
     }

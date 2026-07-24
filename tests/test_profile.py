@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -101,3 +102,25 @@ def test_profile_empty_database(tmp_path, monkeypatch):
     assert data["favorites"]["track"] is None
     assert data["best_laps"] == []
     assert data["skills"] == []
+
+
+def test_build_includes_career_when_snapshot_present(tmp_path):
+    from iracing_coach import db, profile
+    conn = db.connect(tmp_path / "p.db")
+    conn.execute(
+        "INSERT INTO member_profile (custid, snapshot) VALUES (99, ?)",
+        (json.dumps({"career": {"stats": [{"category": "Road", "starts": 10}]},
+                     "irating_trend": {"data": [{"when": "2026-07", "value": 3400}]}}),),
+    )
+    conn.commit()
+    result = profile.build(conn)
+    assert result["career"] is not None
+    assert result["career"]["irating_trend"]["data"][0]["value"] == 3400
+    conn.close()
+
+
+def test_build_career_is_none_without_snapshot(tmp_path):
+    from iracing_coach import db, profile
+    conn = db.connect(tmp_path / "p.db")
+    assert profile.build(conn)["career"] is None
+    conn.close()
