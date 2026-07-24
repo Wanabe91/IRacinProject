@@ -127,29 +127,21 @@ def cmd_engineer(args: argparse.Namespace) -> int:
     return 0
 
 
-def _webdata_authenticate(email: str, password: str) -> object:
-    """Косвенность для теста: реальный вход в iRacing через webdata.client."""
-    from .webdata import client
-    return client.authenticate(email, password)
-
-
 def cmd_sync(args: argparse.Namespace) -> int:
     """Синхронизация онлайн-кэша: каталоги, ассеты, профиль пилота.
 
-    Пишущий путь — мигрирует базу штатно. Нет учётки → инструкция и код 2; нет
-    сети/провал входа → код 1, кэш не тронут.
+    Пишущий путь — мигрирует базу штатно. Вход — через refresh-токен (`auth.client`),
+    пароль CLI не касается. Нет учётки → инструкция и код 2; нет сети / refresh не
+    прошёл → код 1, кэш не тронут.
     """
-    from .webdata import client as webdata_client, credentials, sync as webdata_sync
+    from .webdata import auth as webdata_auth, sync as webdata_sync
 
-    creds = credentials.get_credentials()
-    if creds is None:
-        print("нет учётки iRacing: войди через дашборд или задай её в настройках",
-              file=sys.stderr)
-        return 2
-    try:
-        live = _webdata_authenticate(*creds)
-    except webdata_client.WebDataError as exc:
-        print(f"вход в iRacing не удался: {exc}", file=sys.stderr)
+    live = webdata_auth.client()
+    if live is None:
+        if not webdata_auth.has_credentials():
+            print("нет учётки iRacing: войди через дашборд", file=sys.stderr)
+            return 2
+        print("iRacing недоступен — синхронизация пропущена", file=sys.stderr)
         return 1
 
     result = webdata_sync.sync(live, db_path=args.db)
