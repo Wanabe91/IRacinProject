@@ -51,3 +51,15 @@ def test_unsubscribe_stops_delivery(race_ibt):
     sub = eng.subscribe()
     eng.unsubscribe(sub)
     assert sub not in eng._subs
+
+
+def test_late_subscriber_after_finish_gets_terminal_frame(race_ibt):
+    eng = Engine(source.ReplaySource(race_ibt, interval_s=0.0), telemetry_hz=10.0)
+    sub = eng.subscribe()
+    eng.start()
+    _drain(sub)  # докатываем стинт до конца (последний кадр — status/finished)
+    assert eng.finished
+
+    late = eng.subscribe()
+    frame = late.get(timeout=2.0)
+    assert frame == {"type": "status", "connected": True, "phase": "finished"}

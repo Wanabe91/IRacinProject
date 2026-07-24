@@ -56,6 +56,11 @@ class Engine:
         sub = Subscriber()
         with self._lock:
             self._subs.add(sub)
+            already_finished = self.finished
+        if already_finished:
+            # Стинт уже закончился до этой подписки — сразу отдаём терминальный
+            # кадр, иначе поздний подписчик ждал бы кадр, которого не будет.
+            sub.put(self._status_frame(phase="finished"))
         return sub
 
     def unsubscribe(self, sub: Subscriber) -> None:
