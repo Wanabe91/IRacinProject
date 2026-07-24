@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import db, ingest
@@ -153,8 +154,34 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def _refresh_expiry_line(settings: app_settings.AppSettings) -> str | None:
+    """Строка-предупреждение о сроке жизни refresh-токена iRacing, если он известен.
+
+    Регистрация новых OAuth-приложений iRacing заморожена (см. CLAUDE.md/README):
+    когда этот срок пройдёт (или придёт `invalid_grant`), повторный вход
+    невозможен без валидного приложения — стоит видеть дедлайн заранее. Если
+    срока нет (входа не было или iRacing его не прислал) — молчим."""
+    if not settings.iracing_refresh_expires_at:
+        return None
+    try:
+        expires_at = datetime.fromisoformat(settings.iracing_refresh_expires_at)
+    except ValueError:
+        return None
+    when = expires_at.strftime("%Y-%m-%d %H:%M UTC")
+    if expires_at <= datetime.now(timezone.utc):
+        return (f"внимание: online-доступ к iRacing истёк {when} — вход по паролю "
+                f"невозможен без валидного OAuth-приложения (регистрация новых заморожена)")
+    return f"online-доступ к iRacing (refresh-токен) действителен до {when}"
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     conn = db.connect(args.db)
+
+    expiry_line = _refresh_expiry_line(app_settings.load())
+    if expiry_line:
+        print(expiry_line)
+        print()
+
     rows = conn.execute(
         "SELECT t.display_name AS track, c.screen_name AS car,"
         " COUNT(*) AS laps,"

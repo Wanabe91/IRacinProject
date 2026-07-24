@@ -16,6 +16,7 @@ Refresh-токен одноразовый: каждый refresh-grant возвр
 from __future__ import annotations
 
 import time
+from datetime import datetime, timedelta, timezone
 
 from . import client as _client_mod
 from . import credentials
@@ -29,6 +30,9 @@ _custid: int | None = None
 
 #: Источник времени (монотонный) — вынесен, чтобы тест управлял «часами».
 _monotonic = time.monotonic
+#: Источник времени по UTC (для абсолютного срока refresh-токена) — тоже
+#: вынесен, чтобы тест мог зафиксировать «сейчас».
+_utcnow = lambda: datetime.now(timezone.utc)
 #: Запас до истечения: отдаём токен, если до конца больше этого (сек).
 _SKEW_S = 60
 
@@ -65,6 +69,17 @@ def _apply_token(token: _oauth.TokenResponse) -> None:
     _expiry = _monotonic() + token.expires_in - _SKEW_S
 
 
+def _store_refresh_expiry(token: _oauth.TokenResponse) -> None:
+    """Срок жизни refresh-токена — дефицитного ресурса — в settings, если известен.
+
+    iRacing не всегда присылает `refresh_token_expires_in`; тогда молчим и
+    ничего не пишем (не выдумываем значение)."""
+    if token.refresh_token_expires_in is None:
+        return
+    expires_at = _utcnow() + timedelta(seconds=token.refresh_token_expires_in)
+    credentials.set_refresh_expiry(expires_at.isoformat())
+
+
 def client() -> object | None:
     """Живой клиент: из памяти при живом токене, иначе тихий refresh.
 
@@ -91,6 +106,7 @@ def client() -> object | None:
     # Ротацию сохраняем ДО использования нового access-токена.
     if token.refresh_token:
         credentials.set_refresh_token(token.refresh_token)
+    _store_refresh_expiry(token)
     _apply_token(token)
     _client = _client_mod.build_client(_access_token)
     _custid = _extract_custid(_client)
@@ -107,6 +123,7 @@ def login(email: str, password: str, client_id: str, client_secret: str) -> None
     if not token.refresh_token:
         raise _oauth.WebDataError("iRacing не вернул refresh-токен на входе")
     credentials.set_login(email, client_id, client_secret, token.refresh_token)
+    _store_refresh_expiry(token)
     _apply_token(token)
     _client = _client_mod.build_client(_access_token)
     _custid = _extract_custid(_client)

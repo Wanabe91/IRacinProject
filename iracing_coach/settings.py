@@ -41,6 +41,12 @@ class AppSettings:
     iracing_client_id: str = ""
     #: ISO-время последней успешной синхронизации онлайн-кэша (webdata/sync.py).
     last_sync: str = ""
+    #: ISO-время (UTC) истечения текущего refresh-токена iRacing. Пусто, если
+    #: iRacing не прислал срок жизни или учётки/входа ещё не было. Регистрация
+    #: новых OAuth-приложений заморожена (см. CLAUDE.md/README) — после этого
+    #: момента (или на `invalid_grant`) повторный вход невозможен без валидного
+    #: приложения, поэтому срок стоит видеть заранее (`cmd_stats`).
+    iracing_refresh_expires_at: str = ""
 
 
 def load(path: str | Path | None = None) -> AppSettings:
