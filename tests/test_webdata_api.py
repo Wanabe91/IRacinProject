@@ -100,3 +100,20 @@ def test_catalog_cars_after_sync(client, monkeypatch):
     assert any(c["name"] == "Mazda MX-5" for c in cars)
     tracks = client.get("/api/catalog/tracks").json()
     assert any(t["name"] == "Okayama" for t in tracks)
+
+
+def test_lap_detail_carries_track_map_after_sync(client, monkeypatch):
+    _authorise(client, monkeypatch)
+    from iracing_coach.webdata import sync
+    # Привяжем локальную трассу синтетической базы к каталожной вручную для теста.
+    conn = db.connect(db.DEFAULT_DB_PATH)
+    conn.execute("UPDATE tracks SET ir_name = 'okayama full'")
+    conn.commit(); conn.close()
+    sync.sync(FakeIrClient(), db_path=db.DEFAULT_DB_PATH)
+
+    lap_id = client.get("/api/sessions").json()[0]["id"]
+    laps = client.get(f"/api/sessions/{lap_id}/laps").json()
+    detail = client.get(f"/api/laps/{laps[0]['id']}").json()
+    assert detail["track_map"] is not None
+    assert detail["track_map"]["base"].endswith("/18/")
+    assert "turns" in detail["track_map"]["layers"]

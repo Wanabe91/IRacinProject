@@ -203,11 +203,25 @@ def lap_detail(lap_id: int) -> dict:
             (lap["track_id"], lap["car_id"]),
         ).fetchone()
 
+        track_map = None
+        map_row = conn.execute(
+            "SELECT ct.map_base, ct.map_layers FROM tracks t"
+            " JOIN catalog_tracks ct ON ct.ir_track_id = t.ir_track_id"
+            " WHERE t.id = ? AND t.ir_track_id != 0",
+            (lap["track_id"],),
+        ).fetchone()
+        if map_row and map_row["map_base"]:
+            track_map = {
+                "base": map_row["map_base"],
+                "layers": json.loads(map_row["map_layers"] or "{}"),
+            }
+
     return {
         "lap": dict(lap),
         "metrics": metrics,
         "findings": findings,
         "reference_lap_id": reference["lap_id"] if reference else None,
+        "track_map": track_map,
     }
 
 
