@@ -111,3 +111,18 @@ def test_missing_access_token_is_webdataerror(monkeypatch):
     _capture(monkeypatch, FakeResponse(200, {"expires_in": 600}))
     with pytest.raises(oauth.WebDataError):
         oauth.password_grant("me@example.com", "pw", "cid", "sec")
+
+
+def test_malformed_200_body_raises_webdataerror(monkeypatch):
+    class BadJson(FakeResponse):
+        def json(self):
+            raise ValueError("not json")
+    _capture(monkeypatch, BadJson(200, None))
+    with pytest.raises(oauth.WebDataError):
+        oauth.refresh_grant("RT", "cid", "sec")
+
+
+def test_non_numeric_expires_in_raises_webdataerror(monkeypatch):
+    _capture(monkeypatch, FakeResponse(200, {"access_token": "AT", "expires_in": "soon"}))
+    with pytest.raises(oauth.WebDataError):
+        oauth.password_grant("me@example.com", "pw", "cid", "sec")

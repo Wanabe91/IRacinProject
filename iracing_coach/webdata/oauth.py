@@ -76,13 +76,22 @@ def _post(data: dict[str, str]) -> TokenResponse:
             raise InvalidGrantError("iRacing отклонил учётку/refresh (invalid_grant)")
         raise WebDataError(f"iRacing /token вернул {r.status_code} ({error or 'без кода'})")
 
-    body = r.json()
+    try:
+        body = r.json()
+    except ValueError:
+        raise WebDataError("iRacing /token вернул нечитаемый ответ") from None
+    if not isinstance(body, dict):
+        raise WebDataError("iRacing /token вернул неожиданный ответ")
     access_token = body.get("access_token")
     if not access_token:
         raise WebDataError("iRacing /token не вернул access_token")
+    try:
+        expires_in = int(body.get("expires_in", 0))
+    except (ValueError, TypeError):
+        raise WebDataError("iRacing /token вернул нечисловой expires_in") from None
     return TokenResponse(
         access_token=access_token,
-        expires_in=int(body.get("expires_in", 0)),
+        expires_in=expires_in,
         refresh_token=body.get("refresh_token"),
         refresh_token_expires_in=body.get("refresh_token_expires_in"),
     )
