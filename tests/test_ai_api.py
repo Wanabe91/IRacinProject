@@ -30,7 +30,7 @@ def client(tmp_path, monkeypatch, fake_keyring):
     monkeypatch.setattr(db, "DEFAULT_DB_PATH", db_path)
     from iracing_coach.webdata import auth, credentials  # noqa: E402
     monkeypatch.setattr(app_settings, "DEFAULT_SETTINGS_PATH", tmp_path / "settings.json")
-    credentials.set_credentials("me@example.com", "pw")
+    credentials.set_login("me@example.com", "cid", "sec", "RT")
     auth.reset()
     return TestClient(api.app)
 
