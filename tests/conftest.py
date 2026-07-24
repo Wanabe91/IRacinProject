@@ -180,9 +180,65 @@ def synth_session(laps: int = 3, lap_seconds: float = 60.0, tick_rate: int = 60)
     }
 
 
+def synth_race_session(
+    laps: int = 5,
+    lap_seconds: float = 30.0,
+    tick_rate: int = 60,
+    fuel_start: float = 50.0,
+    fuel_per_lap: float = 5.0,
+):
+    """Гоночная телеметрия с полным набором каналов realtime-слоя.
+
+    В отличие от `synth_session`, несёт LapCompleted, SessionFlags,
+    SessionLapsRemain/SessionTimeRemain и LapBestLapTime — на них стоит стратег.
+    Топливо линейно падает на `fuel_per_lap` за круг, темп ровный.
+    """
+    per_lap = int(lap_seconds * tick_rate)
+    total = per_lap * laps
+    tick = np.arange(total)
+
+    lap = np.repeat(np.arange(laps, dtype=np.int32), per_lap)
+    # LapCompleted инкрементится на линии старт-финиш: на круге k завершено k кругов.
+    lap_completed = lap.copy()
+    session_time = (tick / tick_rate).astype(np.float64)
+    pct = np.tile(np.linspace(0.0, 1.0, per_lap, endpoint=False), laps).astype(np.float32)
+
+    progress = tick / per_lap  # завершённых кругов, дробно
+    fuel = (fuel_start - fuel_per_lap * progress).astype(np.float32)
+
+    last = np.zeros(total, dtype=np.float32)
+    for index in range(1, laps):
+        last[index * per_lap:] = lap_seconds
+    best = np.where(last > 0, lap_seconds, 0.0).astype(np.float32)
+
+    laps_remain = (laps - lap).astype(np.int32)
+    time_remain = (total / tick_rate - session_time).astype(np.float32)
+
+    return {
+        "SessionTime": session_time,
+        "Lap": lap,
+        "LapDistPct": pct,
+        "LapCompleted": lap_completed,
+        "FuelLevel": fuel,
+        "Speed": np.full(total, 55.0, dtype=np.float32),
+        "OnPitRoad": np.zeros(total, dtype=bool),
+        "PlayerTrackSurface": np.full(total, 3, dtype=np.int32),
+        "SessionFlags": np.full(total, 0x0004, dtype=np.int32),  # зелёный флаг
+        "SessionLapsRemain": laps_remain,
+        "SessionTimeRemain": time_remain,
+        "LapLastLapTime": last,
+        "LapBestLapTime": best,
+    }
+
+
 @pytest.fixture
 def synth_ibt(tmp_path: Path) -> Path:
     return build_ibt(tmp_path / "synth.ibt", synth_session())
+
+
+@pytest.fixture
+def race_ibt(tmp_path: Path) -> Path:
+    return build_ibt(tmp_path / "race.ibt", synth_race_session())
 
 
 TELEMETRY_DIR = Path.home() / "Documents" / "iRacing" / "telemetry"
