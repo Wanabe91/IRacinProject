@@ -172,3 +172,12 @@ def test_save_app_settings_rejects_bad_scope(isolated):
 def test_validate_path_endpoint(isolated):
     (isolated / "x.ibt").write_bytes(b"x")
     assert api.validate_path(str(isolated))["ibt_count"] == 1
+
+
+def test_client_id_roundtrips(tmp_path):
+    path = tmp_path / "settings.json"
+    s = settings.load(path)
+    s.iracing_email = "me@example.com"
+    s.iracing_client_id = "cid-123"
+    settings.save(s, path)
+    assert settings.load(path).iracing_client_id == "cid-123"
