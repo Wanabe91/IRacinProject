@@ -1,0 +1,53 @@
+"""Engine: цикл чтения из источника, обновление состояния, рассылка кадров."""
+
+from __future__ import annotations
+
+import queue
+
+from iracing_coach.realtime import source
+from iracing_coach.realtime.engine import Engine
+
+
+def _drain(sub, limit=100000):
+    out = []
+    while True:
+        try:
+            out.append(sub.get(timeout=2.0))
+        except queue.Empty:
+            break
+        if out[-1].get("type") == "status" and out[-1].get("phase") == "finished":
+            break
+        if len(out) >= limit:
+            break
+    return out
+
+
+def test_engine_broadcasts_throttled_telemetry_and_finishes(race_ibt):
+    eng = Engine(source.ReplaySource(race_ibt, interval_s=0.0), telemetry_hz=10.0)
+    sub = eng.subscribe()
+    eng.start()
+    frames = _drain(sub)
+
+    telemetry = [f for f in frames if f["type"] == "telemetry"]
+    # 5 кругов * 30 c = 150 c потока при 10 Гц ⇒ порядка 1500 кадров, но точно
+    # МЕНЬШЕ, чем 9000 сырых тиков: прорежение работает.
+    assert 0 < len(telemetry) < 5 * 30 * 60
+    assert frames[-1] == {"type": "status", "connected": True, "phase": "finished"}
+    # Состояние докатилось до конца стинта.
+    assert eng.state.lap_completed == 4
+
+
+def test_engine_telemetry_frame_carries_fuel_and_lap(race_ibt):
+    eng = Engine(source.ReplaySource(race_ibt), telemetry_hz=10.0)
+    sub = eng.subscribe()
+    eng.start()
+    telemetry = [f for f in _drain(sub) if f["type"] == "telemetry"]
+    assert "fuel" in telemetry[0]
+    assert "lap_completed" in telemetry[0]
+
+
+def test_unsubscribe_stops_delivery(race_ibt):
+    eng = Engine(source.ReplaySource(race_ibt))
+    sub = eng.subscribe()
+    eng.unsubscribe(sub)
+    assert sub not in eng._subs
