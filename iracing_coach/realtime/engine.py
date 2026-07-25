@@ -139,7 +139,11 @@ class Engine:
 
         self._advice_seq += 1
         seq = self._advice_seq
-        self._llm_pool.submit(self._compose_async, event, seq)
+        try:
+            self._llm_pool.submit(self._compose_async, event, seq)
+        except RuntimeError:
+            # Пул уже гасится (stop()) — новую генерацию не планируем и цикл не роняем.
+            pass
 
     def _compose_async(self, event, seq: int) -> None:
         """Генерация в воркере: пока модель думает, цикл чтения продолжает опрос.

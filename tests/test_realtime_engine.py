@@ -125,3 +125,24 @@ def test_channel_delivery_failure_does_not_kill_read_loop(race_ibt):
     frames = _drain(sub)
     assert any(f["type"] == "telemetry" for f in frames)
     assert frames[-1]["type"] == "status" and frames[-1]["phase"] == "finished"
+
+
+def test_emit_advice_after_pool_shutdown_does_not_raise(race_ibt):
+    """stop() гасит _llm_pool из другого потока (см. api.reset_live_engine()).
+    Если цикл чтения дошёл до submit() уже после shutdown, RuntimeError не
+    должен ронять поток чтения — иначе он умирает до терминального
+    phase="finished", и подписчики зависают навсегда."""
+    from iracing_coach.ai.provider import FakeProvider, TextChunk
+    from iracing_coach.realtime.advisor import Advisor
+    from iracing_coach.realtime.engine import Engine
+    from iracing_coach.realtime.events import Event
+
+    eng = Engine(
+        source.ReplaySource(race_ibt, interval_s=0.0),
+        telemetry_hz=10.0,
+        advisor=Advisor(FakeProvider(script=[[TextChunk("x")]])),
+    )
+    eng._llm_pool.shutdown(wait=True)  # имитируем stop(), погасивший пул
+    # Не жёстко-критичное событие -> путь адвайзера -> submit в погашенный пул.
+    eng._emit_advice(Event("lap_completed", {"last_lap_time": 30.0, "pace_delta": 0.0}))
+    # Дошли сюда без RuntimeError — цикл чтения такое переживёт.
