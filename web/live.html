@@ -70,11 +70,6 @@
   .pill.neutral .led { background: #7a7a7a; }
   .pill .rate { color: #6f6f6f; font-variant-numeric: tabular-nums; }
 
-  .grid {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
-    align-items: start; max-width: 1100px; width: 100%; margin: 0 auto;
-  }
-
   .card {
     border-radius: 14px;
     background: linear-gradient(135deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .015));
@@ -82,7 +77,6 @@
     padding: 20px;
     display: flex; flex-direction: column; gap: 16px;
   }
-  .card.span { grid-column: 1 / -1; }
 
   .card-head { display: flex; align-items: center; gap: 8px; }
   .card-dot { width: 7px; height: 7px; border-radius: 50%; background: #c9c9c9; }
@@ -102,110 +96,48 @@
     max-width: 1100px; width: 100%; margin: 0 auto;
   }
 
-  /* ── приборы ─────────────────────────────────────────────────────── */
+  /* ── каркас: полоса → слот дельты → две геройские колонки ────────────── */
 
-  .revs { display: flex; gap: 3px; height: 10px; }
-  .revs i {
-    flex: 1; border-radius: 2px;
-    background: rgba(255, 255, 255, .06);
-    transition: background .06s linear;
+  .live {
+    max-width: 1100px; width: 100%; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 14px;
   }
-  .revs i.lit { background: #cfcfcf; }
-  .revs i.lit.shift { background: var(--accent); box-shadow: 0 0 7px rgba(255, 45, 45, .55); }
-  .revs.blink i.lit { background: var(--accent-soft); }
-  @media (prefers-reduced-motion: no-preference) {
-    .revs.blink { animation: redline .28s steps(2, end) infinite; }
-  }
-  @keyframes redline { 50% { opacity: .35; } }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 
-  .dash {
-    display: grid;
-    /* скорость и передача по содержимому, показания добирают остаток: доля fr у
-       скорости оставляла широкую пустоту между числом и передачей */
-    grid-template-columns: auto auto minmax(0, 1fr);
-    gap: 28px; align-items: center;
-  }
+  /* ── приборная полоса ────────────────────────────────────────────── */
 
-  .speed { display: flex; align-items: baseline; gap: 10px; }
-  .speed .v {
-    font-family: var(--display); font-weight: 700; font-size: 84px; line-height: .86;
-    letter-spacing: -2px; font-variant-numeric: tabular-nums;
-  }
-  .speed .u {
-    font-family: var(--display); font-size: 13px; letter-spacing: 3px;
-    color: var(--ink-dim); text-transform: uppercase;
-  }
-
-  .gear {
-    width: 92px; height: 92px; flex: none;
-    display: grid; place-items: center;
-    border: 1px solid var(--field-border); border-radius: 14px;
+  /* Демотированные приборы: пилот их видит в самом симе, здесь они только
+     доказывают, что поток живой. Поэтому одна переносимая строка мелким
+     кеглем, а не карточка. */
+  .strip {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+    padding: 9px 14px; border-radius: 10px;
+    font-size: 13px; color: #9c9c9c;
     background: rgba(255, 255, 255, .03);
-    font-family: var(--display); font-weight: 700; font-size: 56px; line-height: 1;
+    border: 1px solid rgba(255, 255, 255, .08);
   }
-  .gear.shift { border-color: rgba(255, 45, 45, .55); color: var(--accent-soft); }
+  .strip b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .strip .sep { color: #3a3a3a; }
 
-  .readouts { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
-  .readout { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-  .readout .k {
-    font-size: 11px; letter-spacing: 2px; color: var(--ink-dim); text-transform: uppercase;
-  }
-  .readout .v {
-    font-family: var(--display); font-weight: 600; font-size: 19px;
-    font-variant-numeric: tabular-nums;
-  }
+  /* Пилюля статуса переезжает из топбара в полосу: «поток жив» — такой же
+     прибор, как обороты, и жить должно рядом с ними. .flat снимает с неё
+     коробку, цвет текста и светодиод остаются от .pill.ok/.bad/.neutral. */
+  .pill.flat { padding: 0; background: none; border: none; }
 
-  /* педали и руль */
-  .inputs { display: flex; flex-direction: column; gap: 9px; }
-  .pedal { display: flex; align-items: center; gap: 11px; }
-  .pedal .k {
-    font-size: 11px; letter-spacing: 2px; color: var(--ink-dim);
-    text-transform: uppercase; width: 62px; flex: none;
+  /* Флаг — точка цвета фазы: подпись читается, но цвет схватывается быстрее. */
+  .fled {
+    width: 8px; height: 8px; border-radius: 50%;
+    display: inline-block; margin-right: 6px; vertical-align: middle;
+    background: #7a7a7a;
   }
-  .pedal .bar {
-    flex: 1; height: 8px; border-radius: 4px;
-    background: rgba(255, 255, 255, .05); overflow: hidden;
+  .fled.green { background: var(--ok); box-shadow: 0 0 8px rgba(143, 216, 154, .5); }
+  .fled.yellow { background: #e8d27a; box-shadow: 0 0 8px rgba(232, 210, 122, .5); }
+  .fled.red { background: var(--accent); box-shadow: 0 0 8px rgba(255, 45, 45, .5); }
+  .fled.white { background: #e8e8e8; }
+  .fled.checkered {
+    background: linear-gradient(45deg, #e8e8e8 25%, #2a2a2a 25% 50%, #e8e8e8 50% 75%, #2a2a2a 75%);
+    background-size: 4px 4px;
   }
-  /* display:block обязателен: у строчного элемента width/height не применяются
-     вовсе, и заливка остаётся 0×0 при любых данных. */
-  .pedal .fill { display: block; height: 100%; width: 0; transition: width .05s linear; }
-  .pedal.gas .fill { background: var(--ok); }
-  .pedal.brk .fill { background: var(--accent); }
-  .pedal .pct {
-    font-family: var(--display); font-size: 13px; color: #9c9c9c;
-    width: 38px; text-align: right; font-variant-numeric: tabular-nums;
-  }
-
-  .steer {
-    /* flex:1 — как у .bar: без него шкала сжимается в точку, потому что её
-       единственное содержимое (.knob) позиционировано абсолютно и ширины не даёт */
-    flex: 1;
-    position: relative; height: 8px; border-radius: 4px;
-    background: rgba(255, 255, 255, .05);
-  }
-  .steer::before {
-    content: ''; position: absolute; left: 50%; top: -3px;
-    width: 1px; height: 14px; background: rgba(255, 255, 255, .18);
-  }
-  .steer .knob {
-    position: absolute; top: -2px; width: 12px; height: 12px; border-radius: 50%;
-    background: #cfcfcf; margin-left: -6px; transition: left .05s linear;
-  }
-
-  /* место под карту трассы — тот же приём, что у .card.future в настройках:
-     пунктир честно говорит «здесь пока пусто», а не притворяется прибором */
-  .map-slot {
-    min-height: 132px;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 6px; text-align: center; padding: 18px;
-    border: 1px dashed rgba(255, 255, 255, .16); border-radius: 12px;
-    background: linear-gradient(135deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
-  }
-  .map-slot .t {
-    font-family: var(--display); font-weight: 600; font-size: 13px;
-    letter-spacing: 3px; color: #8a8a8a; text-transform: uppercase;
-  }
-  .map-slot .s { font-size: 12px; color: #6f6f6f; }
 
   /* ── стратегия ───────────────────────────────────────────────────── */
 
@@ -236,10 +168,7 @@
   .empty { font-size: 13px; color: #6f6f6f; line-height: 1.5; }
 
   @media (max-width: 860px) {
-    .grid { grid-template-columns: 1fr; }
-    .dash { grid-template-columns: 1fr auto; gap: 18px; }
-    .readouts { grid-column: 1 / -1; }
-    .speed .v { font-size: 64px; }
+    .cols { grid-template-columns: 1fr; }
   }
   @media (max-width: 520px) {
     .topbar { flex-direction: column; align-items: flex-start; }
@@ -254,69 +183,36 @@
       <a class="back" href="/main">&larr; iRacing Coach</a>
       <span class="crumb">Live</span>
     </div>
-    <div class="pill" :class="pillClass">
-      <span class="led"></span>
-      <span>{{ statusText }}</span>
-      <span class="rate" v-if="streaming">· {{ fps }} кадр/с</span>
-    </div>
   </div>
 
   <div class="banner" v-if="error">{{ error }}</div>
 
-  <div class="grid">
+  <div class="live">
 
-    <!-- ПРИБОРЫ -->
-    <div class="card span">
-      <div class="card-head">
-        <span class="card-dot" :class="streaming ? 'accent' : 'muted'"></span>
-        <span class="card-title">Приборы</span>
-        <span class="card-note" v-if="phaseLabel">Флаг: {{ phaseLabel }}</span>
-      </div>
-
-      <div class="revs" :class="{ blink: atRedline }">
-        <i v-for="n in 24" :key="n"
-           :class="{ lit: n <= revSegments, shift: n > revShiftFrom }"></i>
-      </div>
-
-      <div class="dash">
-        <div class="speed">
-          <span class="v">{{ speedKmh }}</span>
-          <span class="u">км/ч</span>
-        </div>
-
-        <div class="gear" :class="{ shift: atRedline }">{{ gearLabel }}</div>
-
-        <div class="readouts">
-          <div class="readout"><span class="k">Обороты</span><span class="v">{{ rpmLabel }}</span></div>
-          <div class="readout"><span class="k">Круг</span><span class="v">{{ lap ?? '—' }}</span></div>
-          <div class="readout"><span class="k">На круге</span><span class="v">{{ lapPctLabel }}</span></div>
-          <div class="readout"><span class="k">До конца</span><span class="v">{{ timeRemainLabel }}</span></div>
-        </div>
-      </div>
-
-      <div class="inputs">
-        <div class="pedal gas">
-          <span class="k">Газ</span>
-          <span class="bar"><span class="fill" :style="{ width: pct(throttle) }"></span></span>
-          <span class="pct">{{ pctLabel(throttle) }}</span>
-        </div>
-        <div class="pedal brk">
-          <span class="k">Тормоз</span>
-          <span class="bar"><span class="fill" :style="{ width: pct(brake) }"></span></span>
-          <span class="pct">{{ pctLabel(brake) }}</span>
-        </div>
-        <div class="pedal">
-          <span class="k">Руль</span>
-          <span class="steer"><span class="knob" :style="{ left: steerLeft }"></span></span>
-          <span class="pct">{{ steerLabel }}</span>
-        </div>
-      </div>
-
-      <div class="map-slot">
-        <span class="t">Карта трассы</span>
-        <span class="s">Появится позже. Положение на круге — в приборах справа.</span>
-      </div>
+    <!-- ПРИБОРНАЯ ПОЛОСА -->
+    <div class="strip">
+      <span class="pill flat" :class="pillClass">
+        <span class="led"></span>
+        <span>{{ statusText }}</span>
+        <span class="rate" v-if="streaming">· {{ fps }} к/с</span>
+      </span>
+      <span class="sep">|</span>
+      <template v-if="phaseLabel">
+        <span><span class="fled" :class="phase"></span>{{ phaseLabel }}</span>
+        <span class="sep">|</span>
+      </template>
+      <span><b>{{ speedKmh }}</b> км/ч</span>
+      <span class="sep">|</span>
+      <span>G<b>{{ gearLabel }}</b></span>
+      <span class="sep">|</span>
+      <span><b>{{ rpmLabel }}</b> об</span>
+      <span class="sep">|</span>
+      <span>Круг <b>{{ lap ?? '—' }}</b> · {{ lapPctLabel }}</span>
+      <span class="sep">|</span>
+      <span>Осталось <b>{{ remainLabel }}</b></span>
     </div>
+
+    <div class="cols">
 
     <!-- СТРАТЕГИЯ -->
     <div class="card">
@@ -378,8 +274,8 @@
         </div>
       </div>
     </div>
-
   </div>
+</div>
 </div>
 
 <script src="/static/vendor/vue.global.prod.js"></script>
@@ -407,9 +303,8 @@
         // стратегия
         fuel: null, fuelPerLap: null, lapsOfFuel: null, lapsRemain: null,
         fuelToFinish: null, lastLap: null, paceDelta: null,
-        // приборы
-        speed: 0, gear: 0, rpm: 0, rpmShift: 0, rpmBlink: 0, rpmSeen: 0,
-        throttle: 0, brake: 0, steering: 0, steerRange: 1,
+        // приборы — демотированы в полосу
+        speed: 0, gear: 0, rpm: 0,
         lap: null, lapDistPct: 0, timeRemain: null,
         // лента
         advice: [], adviceId: 0,
@@ -437,31 +332,17 @@
         return String(this.gear);
       },
       rpmLabel() { return this.rpm ? Math.round(this.rpm).toLocaleString('ru-RU') : '—'; },
-
-      // Шкала тахометра — по шифт-лайтам самой машины. Источник без этих каналов
-      // (старая запись .ibt) откатывается на НАБЛЮДЁННЫЙ максимум: калибровка по
-      // текущим оборотам залила бы шкалу целиком на любых оборотах.
-      revScale() { return this.rpmBlink > 0 ? this.rpmBlink : Math.max(this.rpmSeen, 1000); },
-      revSegments() { return Math.round(Math.min(1, this.rpm / this.revScale) * 24); },
-      revShiftFrom() {
-        const from = this.rpmShift > 0 ? this.rpmShift / this.revScale : 0.9;
-        return Math.round(from * 24);
-      },
-      atRedline() { return this.rpmBlink > 0 && this.rpm >= this.rpmBlink; },
-
-      steerLeft() {
-        const norm = Math.max(-1, Math.min(1, this.steering / this.steerRange));
-        return `${50 + norm * 50}%`;
-      },
-      steerLabel() {
-        // Угол руля в симе — в радианах; градусы читаются глазом лучше.
-        return `${Math.round((this.steering || 0) * 180 / Math.PI)}°`;
-      },
       lapPctLabel() { return `${Math.round((this.lapDistPct || 0) * 100)}%`; },
       timeRemainLabel() {
         if (this.timeRemain === null) return '—';
         const s = Math.max(0, Math.round(this.timeRemain));
         return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      },
+      // «Осталось» — кругами, когда лимит кругов известен, иначе временем:
+      // в гонке по времени счётчик кругов приходит как признак «лимита нет».
+      remainLabel() {
+        if (this.lapsRemain !== null) return `${Math.round(this.lapsRemain)} кр.`;
+        return this.timeRemainLabel;
       },
       fuelTight() {
         return this.lapsOfFuel !== null && this.lapsRemain !== null
@@ -483,8 +364,6 @@
 
     methods: {
       fmt(v, d) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(d); },
-      pct(v) { return `${Math.max(0, Math.min(1, v || 0)) * 100}%`; },
-      pctLabel(v) { return `${Math.round((v || 0) * 100)}%`; },
       lapTime(v) {
         if (!v) return '—';
         const m = Math.floor(v / 60);
@@ -517,15 +396,6 @@
           this.speed = f.speed ?? 0;
           this.gear = f.gear ?? 0;
           this.rpm = f.rpm ?? 0;
-          this.rpmShift = f.rpm_shift ?? 0;
-          this.rpmBlink = f.rpm_blink ?? 0;
-          this.rpmSeen = Math.max(this.rpmSeen, this.rpm);
-          this.throttle = f.throttle ?? 0;
-          this.brake = f.brake ?? 0;
-          this.steering = f.steering ?? 0;
-          // Ход руля у машин разный, а телеметрия предела не сообщает — растим
-          // шкалу по факту, с полом в 1 рад, чтобы дрожь на прямой не била в упор.
-          this.steerRange = Math.max(this.steerRange, Math.abs(this.steering), 1);
           this.lap = f.lap ?? null;
           this.lapDistPct = f.lap_dist_pct ?? 0;
           this.timeRemain = f.session_time_remain ?? null;
