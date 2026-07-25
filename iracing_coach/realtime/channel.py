@@ -72,6 +72,17 @@ def _num(value, digits: int = 1) -> str:
     return "—" if value is None else f"{value:.{digits}f}"
 
 
+def _lap_time(value) -> str:
+    """Время круга так, как его читает пилот: минуты отдельно. Сырые секунды
+    («74.905») в шлеме никто не переводит, а дашборд рядом показывает минуты."""
+    if value is None or value <= 0:
+        return "—"
+    minutes, seconds = divmod(float(value), 60.0)
+    if not minutes:
+        return f"{seconds:.3f}"
+    return f"{int(minutes)}:{seconds:06.3f}"
+
+
 def template_text(event: Event) -> str:
     """Детерминированная реплика радио-инженера из чисел снимка события."""
     s = event.snapshot
@@ -82,7 +93,7 @@ def template_text(event: Event) -> str:
         )
     if event.name == "lap_completed":
         return (
-            f"Круг {_num(s.get('last_lap_time'), 3)},"
+            f"Круг {_lap_time(s.get('last_lap_time'))},"
             f" дельта {_num(s.get('pace_delta'), 3)}."
         )
     if event.name == "flag_change":

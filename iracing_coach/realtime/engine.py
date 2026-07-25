@@ -50,8 +50,12 @@ class Engine:
         channel: AdviceChannel | None = None,
         margin_laps: float = 1.0,
         advisor: Advisor | None = None,
+        reconnect_delay_s: float = 2.0,
     ) -> None:
         self.source = source
+        self.avg_laps = avg_laps
+        self.margin_laps = margin_laps
+        self.reconnect_delay_s = reconnect_delay_s
         self.state = StintState(avg_laps=avg_laps)
         self.telemetry_hz = telemetry_hz
         self.finished = False
@@ -105,20 +109,24 @@ class Engine:
             self._llm_pool.shutdown(wait=False)
 
     def _run(self) -> None:
-        last_push = -1.0
-        interval = 1.0 / self.telemetry_hz if self.telemetry_hz > 0 else 0.0
+        """Цикл жизни движка.
+
+        У возобновимого источника (живой сим) конец потока — не конец работы:
+        пилот вышел в меню, сменилась сессия, перезапустился iRacing. Раньше
+        любой такой обрыв ставил `finished=True` навсегда, а `start()`
+        идемпотентен — и `/live` оставался мёртвым до перезапуска сервера.
+        """
         try:
-            for frame in self.source.frames():
-                if self._stop.is_set():
+            while not self._stop.is_set():
+                self._read_until_source_ends()
+                if not getattr(self.source, "reconnects", False) or self._stop.is_set():
                     break
-                self.state.update(frame)
-                for event in self.detectors.poll(self.state):
-                    self._emit_advice(event)
-                if interval <= 0 or frame.session_time - last_push >= interval:
-                    self._broadcast(self._telemetry_frame())
-                    last_push = frame.session_time
-        except Exception:  # noqa: BLE001 — источник упал: закрываем стинт, а не виснем
-            log.exception("источник телеметрии упал — закрываю стинт")
+                # Связь потеряна: сказать об этом подписчикам и начать стинт
+                # заново — за обрывом почти всегда новая сессия, и тянуть в неё
+                # старый расход с прошлой трассы нельзя.
+                self._broadcast(self._status_frame(phase="disconnected"))
+                self._reset_stint()
+                self._stop.wait(self.reconnect_delay_s)
         finally:
             # Дождаться незавершённых генераций адвайзера, ЧТОБЫ их подсказки ушли
             # подписчикам до терминального кадра (иначе последняя реплика теряется).
@@ -126,6 +134,30 @@ class Engine:
                 self._llm_pool.shutdown(wait=True)
             self.finished = True
             self._broadcast(self._status_frame(phase="finished"))
+
+    def _read_until_source_ends(self) -> None:
+        """Один заход в источник. Исключение здесь — обрыв, а не смерть движка."""
+        last_push = -1.0
+        interval = 1.0 / self.telemetry_hz if self.telemetry_hz > 0 else 0.0
+        try:
+            for frame in self.source.frames():
+                if self._stop.is_set():
+                    return
+                self.state.update(frame)
+                for event in self.detectors.poll(self.state):
+                    self._emit_advice(event)
+                if interval <= 0 or frame.session_time - last_push >= interval:
+                    self._broadcast(self._telemetry_frame())
+                    last_push = frame.session_time
+        except Exception:  # noqa: BLE001 — источник упал: закрываем заход, а не виснем
+            log.exception("источник телеметрии упал")
+
+    def _reset_stint(self) -> None:
+        """Чистое состояние под новую сессию: и накопленный расход, и защёлки
+        детекторов. Иначе после переподключения инженер молчит о том, о чём уже
+        «сообщал» в прошлой сессии."""
+        self.state = StintState(avg_laps=self.avg_laps)
+        self.detectors = Detectors(margin_laps=self.margin_laps)
 
     # -- кадры ----------------------------------------------------------
 
@@ -174,13 +206,26 @@ class Engine:
             "type": "telemetry",
             "fuel": snap["fuel_level"],
             "lap_completed": snap["lap_completed"],
-            "laps_remain": snap["laps_remain"],
+            "laps_remain": strategy.laps_remaining(self.state),
             "last_lap_time": snap["last_lap_time"],
             "best_lap_time": snap["best_lap_time"],
             "on_pit_road": snap["on_pit_road"],
             "fuel_per_lap": strategy.fuel_per_lap(self.state),
             "laps_of_fuel": strategy.laps_of_fuel(self.state),
+            "fuel_to_finish": strategy.fuel_to_finish(self.state, self.margin_laps),
             "pace_delta": strategy.pace_delta(self.state),
+            # Быстрые каналы — то, что на экране обязано шевелиться каждый кадр.
+            "lap": snap["lap"],
+            "lap_dist_pct": snap["lap_dist_pct"],
+            "speed": snap["speed"],
+            "gear": snap["gear"],
+            "rpm": snap["rpm"],
+            "throttle": snap["throttle"],
+            "brake": snap["brake"],
+            "steering": snap["steering"],
+            "rpm_shift": self.state.rpm_shift,
+            "rpm_blink": self.state.rpm_blink,
+            "session_time_remain": strategy.time_remaining(self.state),
         }
 
     def _status_frame(self, phase: str | None = None) -> dict:

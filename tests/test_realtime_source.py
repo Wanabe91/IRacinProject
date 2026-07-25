@@ -59,3 +59,23 @@ def test_irsdk_source_not_connected_without_sim(monkeypatch):
     fake_module = type("m", (), {"IRSDK": lambda self: _FakeIrsdk()})()
     monkeypatch.setitem(__import__("sys").modules, "irsdk", fake_module)
     assert source.IrsdkSource().connected() is False
+
+
+def test_phase_of_ignores_non_flag_bits():
+    """Живой сим в практике шлёт 0x10040000 (start_hidden|servicible) — это не
+    флаг гонки. Гоночной фазы тут нет, и выдумывать её нельзя."""
+    assert source.phase_of(0x10040000) == "unknown"
+
+
+def test_phase_of_prefers_terminal_flags():
+    """На финише подняты и зелёный, и клетчатый — победить должен клетчатый."""
+    assert source.phase_of(0x0004 | 0x0001) == "checkered"
+    assert source.phase_of(0x0004 | 0x0010) == "red"
+    assert source.phase_of(0x0004 | 0x0100) == "yellow"   # yellow_waving
+    assert source.phase_of(0x80000000) == "green"         # start_go
+
+
+def test_replay_source_does_not_reconnect(race_ibt):
+    """Файл кончился — он кончился. Переподключение только у живого сима."""
+    assert source.ReplaySource(race_ibt).reconnects is False
+    assert source.IrsdkSource().reconnects is True

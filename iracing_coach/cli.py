@@ -178,13 +178,20 @@ def cmd_live(args: argparse.Namespace) -> int:
                 break
             continue
         if frame["type"] == "telemetry":
+            # `laps_remain` — None в сессии без лимита кругов; печатать «None»
+            # честнее заменить прочерком, а не выдумывать число.
+            remain = frame["laps_remain"]
             print(
                 f"топливо {frame['fuel']:.1f} л | круг {frame['lap_completed']}"
-                f" | осталось {frame['laps_remain']}"
+                f" | осталось {'—' if remain is None else f'{remain:.0f}'}"
                 f" | последний {frame['last_lap_time']:.3f}"
             )
         elif frame["type"] == "advice":
             print(f"  » {frame['text']}")
+        elif frame["type"] == "status" and frame.get("phase") == "disconnected":
+            # Живой источник отвалился; движок сам поднимется. Молчать нельзя —
+            # иначе команда выглядит зависшей.
+            print("связь с симом потеряна — жду переподключения", file=sys.stderr)
         elif frame["type"] == "status" and frame.get("phase") == "finished":
             print("стинт завершён")
             break

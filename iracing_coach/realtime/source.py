@@ -38,23 +38,65 @@ CHANNELS: tuple[str, ...] = (
     "SessionTimeRemain",
     "LapLastLapTime",
     "LapBestLapTime",
+    # Быстрые каналы: сами по себе стратегии не нужны, но именно они доказывают
+    # пилоту, что поток живой. Без них страница в боксах неотличима от зависшей —
+    # все числа стратегии там либо константы, либо ещё не посчитаны.
+    "Gear",
+    "RPM",
+    "Throttle",
+    "Brake",
+    "SteeringWheelAngle",
+    # Пороги шифт-лайтов текущей машины: без них шкалу тахометра пришлось бы
+    # калибровать по наблюдённому максимуму, и в начале сессии она врала бы.
+    "PlayerCarSLFirstRPM",
+    "PlayerCarSLShiftRPM",
+    "PlayerCarSLBlinkRPM",
 )
 
-# Биты SessionFlags iRacing, нужные для грубой фазы сессии.
+#: iRacing шлёт это в `SessionLapsRemain`, когда лимита кругов нет (практика,
+#: тренировка, гонка по времени). Это не «осталось 32767 кругов».
+UNLIMITED_LAPS = 32767
+
+#: Тот же приём в `SessionTimeRemain`: 604800 с — семь суток, то есть «времени
+#: не ограничено». Порог берём с запасом — реальных сессий такой длины не бывает.
+UNLIMITED_TIME_S = 86400.0
+
+# Биты SessionFlags iRacing (см. irsdk_Flags). Берём только те, что означают фазу.
 _FLAG_CHECKERED = 0x0001
+_FLAG_WHITE = 0x0002
 _FLAG_GREEN = 0x0004
 _FLAG_YELLOW = 0x0008
+_FLAG_RED = 0x0010
+_FLAG_YELLOW_WAVING = 0x0100
+_FLAG_START_GO = 0x80000000
+
+# Значения PlayerTrackSurface (irsdk_TrkLoc).
+SURFACE_NOT_IN_WORLD = -1
+SURFACE_OFF_TRACK = 0
+SURFACE_IN_PIT_STALL = 1
+SURFACE_APPROACHING_PITS = 2
+SURFACE_ON_TRACK = 3
 
 
 def phase_of(flags: int) -> str:
-    """Грубая фаза сессии из битового поля SessionFlags."""
+    """Грубая фаза сессии из битового поля SessionFlags.
+
+    Порядок — от терминального к рабочему: на финише подняты и зелёный, и
+    клетчатый одновременно, и пилоту важен клетчатый. Биты вне этого набора
+    (`start_hidden`, `servicible` и прочая сервисная мелочь) фазой не являются:
+    в практике сим шлёт именно их, и выдавать это за флаг гонки нельзя.
+    """
     flags = int(flags)
-    if flags & _FLAG_GREEN:
-        return "green"
-    if flags & _FLAG_YELLOW:
-        return "yellow"
     if flags & _FLAG_CHECKERED:
         return "checkered"
+    if flags & _FLAG_RED:
+        return "red"
+    if flags & (_FLAG_YELLOW | _FLAG_YELLOW_WAVING):
+        return "yellow"
+    if flags & _FLAG_WHITE:
+        return "white"
+    if flags & (_FLAG_GREEN | _FLAG_START_GO):
+        return "green"
     return "unknown"
 
 
@@ -75,6 +117,16 @@ class Frame:
     session_time_remain: float
     lap_last_time: float
     lap_best_time: float
+    # Быстрые каналы HUD. С дефолтами: источники, собранные до их появления
+    # (тестовые дублёры, старые записи), остаются валидными.
+    gear: int = 0
+    rpm: float = 0.0
+    throttle: float = 0.0
+    brake: float = 0.0
+    steering: float = 0.0
+    rpm_first: float = 0.0
+    rpm_shift: float = 0.0
+    rpm_blink: float = 0.0
 
 
 def _get(cols: dict[str, np.ndarray], name: str, i: int, default):
@@ -99,12 +151,28 @@ def frame_from_columns(cols: dict[str, np.ndarray], i: int) -> Frame:
         session_time_remain=float(_get(cols, "SessionTimeRemain", i, -1.0)),
         lap_last_time=float(_get(cols, "LapLastLapTime", i, 0.0)),
         lap_best_time=float(_get(cols, "LapBestLapTime", i, 0.0)),
+        gear=int(_get(cols, "Gear", i, 0)),
+        rpm=float(_get(cols, "RPM", i, 0.0)),
+        throttle=float(_get(cols, "Throttle", i, 0.0)),
+        brake=float(_get(cols, "Brake", i, 0.0)),
+        steering=float(_get(cols, "SteeringWheelAngle", i, 0.0)),
+        rpm_first=float(_get(cols, "PlayerCarSLFirstRPM", i, 0.0)),
+        rpm_shift=float(_get(cols, "PlayerCarSLShiftRPM", i, 0.0)),
+        rpm_blink=float(_get(cols, "PlayerCarSLBlinkRPM", i, 0.0)),
     )
 
 
 @runtime_checkable
 class TelemetrySource(Protocol):
-    """Что движок ждёт от источника: связь и поток кадров."""
+    """Что движок ждёт от источника: связь, поток кадров и признак возобновимости.
+
+    `reconnects` разделяет два разных «поток кончился». У файла это конец данных
+    — движку больше нечего ждать. У живого сима это обычная жизнь: пилот вышел в
+    меню, сменилась сессия, перезапустился iRacing. Движок обязан различать их,
+    иначе один разрыв связи хоронит `/live` до перезапуска сервера.
+    """
+
+    reconnects: bool
 
     def connected(self) -> bool: ...
 
@@ -118,6 +186,7 @@ class ReplaySource:
 
     path: str | Path
     interval_s: float = 0.0
+    reconnects: bool = False
 
     def connected(self) -> bool:
         return Path(self.path).is_file()
@@ -142,6 +211,7 @@ class IrsdkSource:
     """
 
     poll_hz: float = 60.0
+    reconnects: bool = True
     _ir: object = None
 
     def _sdk(self):
@@ -152,6 +222,8 @@ class IrsdkSource:
         return self._ir
 
     def connected(self) -> bool:
+        """Полная проверка со `startup()`: годится для статуса и для входа в поток,
+        но НЕ для каждого тика — см. `_still_live`."""
         ir = self._sdk()
         try:
             ir.startup()
@@ -159,12 +231,35 @@ class IrsdkSource:
             return False
         return bool(getattr(ir, "is_initialized", False) and getattr(ir, "is_connected", False))
 
+    def _still_live(self, ir) -> bool:
+        """Дешёвая проверка связи внутри цикла: только чтение статуса из уже
+        отображённой памяти.
+
+        `startup()` здесь звать нельзя. Он ходит по HTTP в сервис iRacing
+        (`_check_sim_status`) — замерено 35 мс на вызов, то есть потолок цикла
+        ~20 Гц вместо 60 — и каждый раз заново делает `OpenEventW`, утекая
+        хэндлом Windows на каждом тике.
+        """
+        try:
+            return bool(getattr(ir, "is_initialized", False) and getattr(ir, "is_connected", False))
+        except Exception:  # noqa: BLE001 — сим исчез из-под mmap: это обрыв связи
+            return False
+
     def frames(self) -> Iterator[Frame]:
         ir = self._sdk()
         interval = 1.0 / self.poll_hz if self.poll_hz > 0 else 0.0
-        while self.connected():
+        if not self.connected():
+            return
+        while self._still_live(ir):
             ir.freeze_var_buffer_latest()
-            cols = {name: [ir[name]] for name in CHANNELS if ir[name] is not None}
+            # `ir[name]` — распаковка из mmap, поэтому читаем КАЖДЫЙ канал ровно
+            # один раз: у отсутствующего в телеметрии имени `__getitem__` уходит
+            # в разбор session info, и лишнее чтение стоит дорого.
+            cols = {}
+            for name in CHANNELS:
+                value = ir[name]
+                if value is not None:
+                    cols[name] = [value]
             # Один «тик»: индекс 0 в списках длины 1.
             yield frame_from_columns(cols, 0)
             if interval:

@@ -722,6 +722,10 @@ def _get_live_engine() -> Engine:
                 advisor=_build_advisor(),
                 avg_laps=cfg_s.live_fuel_avg_laps,
                 margin_laps=cfg_s.live_fuel_margin_laps,
+                # 20 Гц: HUD показывает газ/тормоз/руль, и на 10 Гц они заметно
+                # запаздывают. Источник живьём даёт ~32 Гц, так что прорежение
+                # остаётся настоящим, а не фиктивным.
+                telemetry_hz=20.0,
             )
     return _live
 

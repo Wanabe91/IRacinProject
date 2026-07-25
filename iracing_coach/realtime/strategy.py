@@ -8,6 +8,7 @@ Realtime-аналог `metrics/` + `facts.py`: LLM здесь ничего не 
 
 from __future__ import annotations
 
+from .source import UNLIMITED_LAPS, UNLIMITED_TIME_S
 from .state import StintState
 
 
@@ -34,14 +35,31 @@ def laps_of_fuel(state: StintState) -> float | None:
     return state.fuel_level / per_lap
 
 
-def laps_remaining(state: StintState) -> float | None:
-    """Кругов до конца: из счётчика кругов, иначе из остатка времени / средний темп."""
-    if state.session_laps_remain is not None and state.session_laps_remain >= 0:
-        return float(state.session_laps_remain)
-    mean = _mean_lap_time(state)
-    if mean is None or mean <= 0 or state.session_time_remain < 0:
+def time_remaining(state: StintState) -> float | None:
+    """Секунд до конца сессии, либо None, если лимита времени нет или он неизвестен."""
+    remain_s = state.session_time_remain
+    if remain_s is None or not 0 <= remain_s < UNLIMITED_TIME_S:
         return None
-    return state.session_time_remain / mean
+    return float(remain_s)
+
+
+def laps_remaining(state: StintState) -> float | None:
+    """Кругов до конца: из счётчика кругов, иначе из остатка времени / средний темп.
+
+    `UNLIMITED_LAPS` — не число, а признак «лимита кругов нет» (практика, гонка по
+    времени). Принять его за настоящее значение хуже, чем не знать ответа: «до
+    конца 32767 кругов» уезжает и в плитку, и в `fuel_to_finish`, а детектор
+    топлива становится вечно-истинным и после первого же ложного срабатывания
+    защёлкивается на всю сессию.
+    """
+    laps = state.session_laps_remain
+    if laps is not None and 0 <= laps < UNLIMITED_LAPS:
+        return float(laps)
+    mean = _mean_lap_time(state)
+    remain_s = state.session_time_remain
+    if mean is None or mean <= 0 or not 0 <= remain_s < UNLIMITED_TIME_S:
+        return None
+    return remain_s / mean
 
 
 def fuel_to_finish(state: StintState, margin_laps: float = 1.0) -> float | None:

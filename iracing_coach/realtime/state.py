@@ -31,6 +31,19 @@ class StintState:
         self.last_lap_time = 0.0
         self.best_lap_time = 0.0
 
+        # Быстрые каналы: стратегии не нужны, нужны HUD-у как признак жизни.
+        self.session_time = 0.0
+        self.lap = 0
+        self.speed = 0.0
+        self.gear = 0
+        self.rpm = 0.0
+        self.throttle = 0.0
+        self.brake = 0.0
+        self.steering = 0.0
+        self.rpm_first = 0.0
+        self.rpm_shift = 0.0
+        self.rpm_blink = 0.0
+
         self._seen = False
         self._fuel_at_boundary = 0.0
         self._pit_this_lap = False
@@ -66,6 +79,18 @@ class StintState:
         self.last_lap_time = frame.lap_last_time
         self.best_lap_time = frame.lap_best_time
 
+        self.session_time = frame.session_time
+        self.lap = frame.lap
+        self.speed = frame.speed
+        self.gear = frame.gear
+        self.rpm = frame.rpm
+        self.throttle = frame.throttle
+        self.brake = frame.brake
+        self.steering = frame.steering
+        self.rpm_first = frame.rpm_first
+        self.rpm_shift = frame.rpm_shift
+        self.rpm_blink = frame.rpm_blink
+
     def snapshot(self) -> dict:
         """Плоский снимок текущих чисел — для телеметрийного кадра и лога."""
         return {
@@ -76,4 +101,12 @@ class StintState:
             "last_lap_time": self.last_lap_time,
             "best_lap_time": self.best_lap_time,
             "on_pit_road": self.on_pit_road,
+            "lap": self.lap,
+            "lap_dist_pct": self.lap_dist_pct,
+            "speed": self.speed,
+            "gear": self.gear,
+            "rpm": self.rpm,
+            "throttle": self.throttle,
+            "brake": self.brake,
+            "steering": self.steering,
         }
