@@ -686,12 +686,22 @@ def _get_live_engine() -> Engine:
     global _live
     with _live_lock:
         if _live is None:
-            conn = db.connect(db.DEFAULT_DB_PATH, ensure_schema=False, check_same_thread=False)
-            from .realtime.channel import TextChannel
+            from .realtime.channel import NullChannel, TextChannel
 
+            conn = db.connect(db.DEFAULT_DB_PATH, ensure_schema=False, check_same_thread=False)
+            try:
+                db.check_version(conn)
+                channel = TextChannel(conn, session_ref="live")
+            except db.SchemaVersionError as exc:
+                # Живой поток телеметрии не зависит от БД — при непригодной схеме
+                # логируем громко и продолжаем без записи подсказок, а не роняем
+                # фоновый поток движка молча на первой же подсказке.
+                log.error("live_advice недоступен (схема БД): %s — подсказки не логируются", exc)
+                conn.close()
+                channel = NullChannel()
             _live = Engine(
                 live_source.IrsdkSource(),
-                channel=TextChannel(conn, session_ref="live"),
+                channel=channel,
             )
     return _live
 

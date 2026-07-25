@@ -87,3 +87,24 @@ def test_engine_emits_advice_frames(race_ibt):
     advice = [f for f in frames if f["type"] == "advice"]
     # За 5 кругов детектор lap_completed сработает несколько раз.
     assert any(a["event"] == "lap_completed" for a in advice)
+
+
+def test_channel_delivery_failure_does_not_kill_read_loop(race_ibt):
+    """Сбой канала доставки (лог/голос) не должен ронять фоновый цикл чтения:
+    телеметрия и терминальный статус обязаны дойти до подписчика."""
+    from iracing_coach.realtime.engine import Engine
+
+    class _BoomChannel:
+        def deliver(self, advice):
+            raise RuntimeError("boom")
+
+    eng = Engine(
+        source.ReplaySource(race_ibt, interval_s=0.0),
+        telemetry_hz=10.0,
+        channel=_BoomChannel(),
+    )
+    sub = eng.subscribe()
+    eng.start()
+    frames = _drain(sub)
+    assert any(f["type"] == "telemetry" for f in frames)
+    assert frames[-1]["type"] == "status" and frames[-1]["phase"] == "finished"

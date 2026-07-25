@@ -12,6 +12,7 @@ HTTP-агностичен — как `ai/engineer.py` не знает про Fas
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 
@@ -20,6 +21,8 @@ from .channel import Advice, AdviceChannel, NullChannel, template_text
 from .events import Detectors
 from .source import TelemetrySource, phase_of
 from .state import StintState
+
+log = logging.getLogger(__name__)
 
 
 class Subscriber:
@@ -114,7 +117,10 @@ class Engine:
         """Событие → шаблонная реплика: кадр в SSE (браузер) + доставка в канал (лог)."""
         text = template_text(event)
         self._broadcast({"type": "advice", "event": event.name, "text": text})
-        self.channel.deliver(Advice(event=event.name, text=text, snapshot=event.snapshot))
+        try:
+            self.channel.deliver(Advice(event=event.name, text=text, snapshot=event.snapshot))
+        except Exception:  # noqa: BLE001 — сбой доставки (лог/голос) не должен ронять цикл чтения
+            log.exception("доставка подсказки не удалась (событие %s)", event.name)
 
     def _telemetry_frame(self) -> dict:
         """Прорежённый снимок датчиков плюс числа стратегии (их считает strategy.py)."""
