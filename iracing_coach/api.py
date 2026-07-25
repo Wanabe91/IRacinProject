@@ -681,6 +681,22 @@ _live: Engine | None = None
 _live_lock = threading.Lock()
 
 
+def _build_advisor():
+    """Адвайзер для живого движка, если провайдер настроен; иначе None (шаблоны).
+
+    Ошибку конфигурации/сборки глушим в None: realtime обязан работать и без LLM
+    (детерминированный стратег — самостоятельная ценность)."""
+    from .realtime.advisor import Advisor
+
+    try:
+        cfg = ai_config.load()
+        if cfg is None:
+            return None
+        return Advisor(ai_config.build_provider(cfg))
+    except ProviderError:
+        return None
+
+
 def _get_live_engine() -> Engine:
     """Живой движок процесса, поднятый по первой подписке."""
     global _live
@@ -702,6 +718,7 @@ def _get_live_engine() -> Engine:
             _live = Engine(
                 live_source.IrsdkSource(),
                 channel=channel,
+                advisor=_build_advisor(),
             )
     return _live
 

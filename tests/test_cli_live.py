@@ -21,3 +21,18 @@ def test_live_without_replay_and_no_sim_reports_gracefully(capsys, monkeypatch):
     rc = cli.main(["live"])
     assert rc == 1
     assert "сим не запущен" in capsys.readouterr().err
+
+
+def test_live_replay_with_advisor_uses_provider(race_ibt, capsys, monkeypatch):
+    from iracing_coach.ai import config as ai_config
+    from iracing_coach.ai.provider import FakeProvider, TextChunk
+
+    monkeypatch.setattr(ai_config, "load",
+                        lambda *a, **k: ai_config.AiConfig(kind="anthropic", model="m"))
+    monkeypatch.setattr(
+        ai_config, "build_provider",
+        lambda *a, **k: FakeProvider(script=[[TextChunk("реплика")] for _ in range(200)]),
+    )
+    rc = cli.main(["live", "--replay", str(race_ibt), "--advisor"])
+    assert rc == 0
+    assert "реплика" in capsys.readouterr().out

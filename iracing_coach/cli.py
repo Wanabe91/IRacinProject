@@ -146,7 +146,22 @@ def cmd_live(args: argparse.Namespace) -> int:
             print("сим не запущен — нечего слушать (или укажи --replay)", file=sys.stderr)
             return 1
 
-    eng = Engine(src)
+    advisor = None
+    if args.advisor:
+        from .ai import config as ai_config
+        from .ai.provider import ProviderError
+        from .realtime.advisor import Advisor
+
+        try:
+            cfg = ai_config.load()
+            if cfg is not None:
+                advisor = Advisor(ai_config.build_provider(cfg))
+            else:
+                print("провайдер не настроен (ai.toml) — иду на шаблонах", file=sys.stderr)
+        except ProviderError as exc:
+            print(f"провайдер недоступен ({exc}) — иду на шаблонах", file=sys.stderr)
+
+    eng = Engine(src, advisor=advisor)
     sub = eng.subscribe()
     eng.start()
     while True:
@@ -312,6 +327,10 @@ def build_parser() -> argparse.ArgumentParser:
     live.add_argument(
         "--interval", type=float, default=0.0,
         help="пауза между кадрами реплея, с (0 — максимально быстро)",
+    )
+    live.add_argument(
+        "--advisor", action="store_true",
+        help="озвучивать подсказки LLM (нужен ai.toml); без флага — шаблоны",
     )
     live.set_defaults(func=cmd_live)
     return parser
