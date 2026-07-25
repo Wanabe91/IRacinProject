@@ -163,19 +163,35 @@
     background-size: 4px 4px;
   }
 
-  /* ── стратегия ───────────────────────────────────────────────────── */
+  /* ── геройские числа стратегии ───────────────────────────────────── */
 
-  .nums { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
-  .num .k {
-    font-size: 11px; letter-spacing: 2px; color: var(--ink-dim); text-transform: uppercase;
+  .k { font-size: 11px; letter-spacing: 2px; color: var(--ink-dim); text-transform: uppercase; }
+  .sub { font-size: 12px; color: #6f6f6f; margin-top: 6px; line-height: 1.4; }
+
+  .hero {
+    font-family: var(--display); font-weight: 700; font-size: 44px; line-height: .9;
+    letter-spacing: -1.5px; margin-top: 5px; font-variant-numeric: tabular-nums;
   }
-  .num .v {
-    font-family: var(--display); font-weight: 700; font-size: 26px; margin-top: 3px;
+  .hero small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--ink-dim); }
+  .hero.ok { color: var(--ok); }
+  .hero.warn { color: var(--accent-soft); }
+  .hero.bad { color: var(--accent); }
+  .hero.dim { color: #5a5a5a; }
+
+  /* Пит-круг — единственная строка на странице, которая говорит «сделай»,
+     поэтому она акцентная, а «хватает до конца» — наоборот, спокойная. */
+  .pit { font-size: 14px; font-weight: 600; color: #e8a0a0; margin-top: 8px; }
+  .pit.calm { color: var(--ok-soft); }
+
+  .mini {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 14px;
+    padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .07);
+  }
+  .mini .v {
+    font-family: var(--display); font-weight: 700; font-size: 18px; margin-top: 3px;
     font-variant-numeric: tabular-nums;
   }
-  .num .v.dim { color: #5a5a5a; }
-  .num .v.warn { color: var(--accent-soft); }
-  .num .hint { font-size: 12px; color: #6f6f6f; margin-top: 2px; }
+  .mini .v.dim { color: #5a5a5a; }
 
   /* ── инженер ─────────────────────────────────────────────────────── */
 
@@ -252,35 +268,24 @@
         <span class="card-title">Стратегия</span>
       </div>
 
-      <div class="nums">
-        <div class="num">
-          <div class="k">Топливо</div>
-          <div class="v">{{ fmt(fuel, 2) }}<span class="u"> л</span></div>
+      <div>
+        <div class="k">Топливо — запас</div>
+        <div class="hero" :class="fuelHeroClass">
+          {{ fuelHeroValue }}<small v-if="fuelHeroUnit"> {{ fuelHeroUnit }}</small>
         </div>
-        <div class="num">
-          <div class="k">Расход / круг</div>
-          <div class="v" :class="{ dim: fuelPerLap === null }">{{ fmt(fuelPerLap, 2) }}</div>
-          <div class="hint" v-if="fuelPerLap === null">нужен закрытый круг без боксов</div>
-        </div>
-        <div class="num">
-          <div class="k">Хватит кругов</div>
-          <div class="v" :class="{ dim: lapsOfFuel === null, warn: fuelTight }">{{ fmt(lapsOfFuel, 1) }}</div>
-        </div>
-        <div class="num">
-          <div class="k">Кругов до конца</div>
-          <div class="v" :class="{ dim: lapsRemain === null }">{{ fmt(lapsRemain, 1) }}</div>
-          <div class="hint" v-if="lapsRemain === null">сессия без лимита</div>
-        </div>
-        <div class="num">
+        <div class="pit" :class="{ calm: pitCalm }" v-if="pitText">{{ pitText }}</div>
+        <div class="sub">{{ fuelSub }}</div>
+      </div>
+
+      <div class="mini">
+        <div><div class="k">Бак</div><div class="v">{{ litres(fuel) }}</div></div>
+        <div>
           <div class="k">Долить</div>
-          <div class="v" :class="{ dim: fuelToFinish === null }">{{ fmt(fuelToFinish, 2) }}</div>
+          <div class="v" :class="{ dim: fuelToFinish === null }">{{ litres(fuelToFinish) }}</div>
         </div>
-        <div class="num">
-          <div class="k">Последний круг</div>
+        <div>
+          <div class="k">Последний</div>
           <div class="v" :class="{ dim: !lastLap }">{{ lapTime(lastLap) }}</div>
-          <div class="hint" v-if="paceDelta !== null">
-            к лучшему {{ paceDelta > 0 ? '+' : '' }}{{ fmt(paceDelta, 3) }}
-          </div>
         </div>
       </div>
     </div>
@@ -379,6 +384,49 @@
         return this.lapsOfFuel !== null && this.lapsRemain !== null
           && this.lapsOfFuel < this.lapsRemain + 1;
       },
+      // Маржа: сколько кругов топлива сверх того, что осталось ехать.
+      // null — когда одна из половин неизвестна (нет чистого круга либо
+      // сессия без лимита кругов); это «не знаю», а не «ноль».
+      fuelMargin() {
+        if (this.lapsOfFuel === null || this.lapsRemain === null) return null;
+        return this.lapsOfFuel - this.lapsRemain;
+      },
+      fuelHeroValue() {
+        if (this.lapsOfFuel === null) return '—';
+        if (this.lapsRemain === null) return this.lapsOfFuel.toFixed(1);
+        return this.signed(this.fuelMargin, 1);
+      },
+      fuelHeroUnit() {
+        if (this.lapsOfFuel === null) return '';
+        // Без лимита кругов маржи нет — показываем сам запас, и подпись обязана
+        // сказать, что это запас, а не дефицит.
+        return this.lapsRemain === null ? 'круга запаса' : 'круга';
+      },
+      fuelHeroClass() {
+        if (this.lapsOfFuel === null) return 'dim';
+        const m = this.fuelMargin;
+        if (m === null) return '';
+        if (m < 0) return 'bad';
+        return m < 1 ? 'warn' : 'ok';
+      },
+      // Пит-круг переводит запас в действие. Работает и без лимита кругов:
+      // топливо всё равно кончится, оценка по floor(lapsOfFuel) валидна.
+      pitCalm() {
+        return this.lapsOfFuel !== null && this.lapsRemain !== null
+          && this.lapsOfFuel >= this.lapsRemain;
+      },
+      pitText() {
+        if (this.lapsOfFuel === null || this.lap === null) return '';
+        if (this.pitCalm) return 'Хватает до конца';
+        return `▸ Пит не позже кругу ${this.lap + Math.floor(this.lapsOfFuel)}`;
+      },
+      fuelSub() {
+        if (this.lapsOfFuel === null) return 'нужен круг без боксов';
+        const parts = [`${this.lapsOfFuel.toFixed(1)} хватит`];
+        if (this.lapsRemain !== null) parts.push(`${Math.round(this.lapsRemain)} до конца`);
+        if (this.fuelPerLap !== null) parts.push(`${this.fuelPerLap.toFixed(2)} л/круг`);
+        return parts.join(' · ');
+      },
     },
 
     mounted() {
@@ -395,6 +443,14 @@
 
     methods: {
       fmt(v, d) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(d); },
+      // Знак пишем явно и типографским минусом: «−2.3» и «+0.4» читаются
+      // краем глаза, «-2.3»/«2.3» — нет.
+      signed(v, d) {
+        if (v === null || v === undefined) return '—';
+        const s = Number(v).toFixed(d);
+        return v > 0 ? `+${s}` : s.replace('-', '−');
+      },
+      litres(v) { return (v === null || v === undefined) ? '—' : `${Number(v).toFixed(2)} л`; },
       lapTime(v) {
         if (!v) return '—';
         const m = Math.floor(v / 60);
