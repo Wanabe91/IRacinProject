@@ -16,7 +16,6 @@
     --ok-soft: #a9cfb0;
     --display: 'Rajdhani', 'Segoe UI Semibold', sans-serif;
     --body: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
-    --field-border: rgba(255, 255, 255, .14);
   }
 
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -115,8 +114,11 @@
     font-size: 13px; color: #9c9c9c;
     background: rgba(255, 255, 255, .03);
     border: 1px solid rgba(255, 255, 255, .08);
+    /* На всей полосе, не только на b: процент круга обновляется ~20 раз/с
+       и без tabular-nums меняет ширину, дёргая соседние элементы флекса. */
+    font-variant-numeric: tabular-nums;
   }
-  .strip b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .strip b { color: var(--ink); font-weight: 700; }
   .strip .sep { color: #3a3a3a; }
 
   /* ── слот live-дельты (резерв под Spec 2) ────────────────────────── */
@@ -166,7 +168,7 @@
   /* ── геройские числа стратегии ───────────────────────────────────── */
 
   .k { font-size: 11px; letter-spacing: 2px; color: var(--ink-dim); text-transform: uppercase; }
-  .sub { font-size: 12px; color: #6f6f6f; margin-top: 6px; line-height: 1.4; }
+  .sub { font-size: 12px; color: #6f6f6f; margin-top: 6px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 
   .hero {
     font-family: var(--display); font-weight: 700; font-size: 44px; line-height: .9;
@@ -189,7 +191,7 @@
 
   /* Пит-круг — единственная строка на странице, которая говорит «сделай»,
      поэтому она акцентная, а «хватает до конца» — наоборот, спокойная. */
-  .pit { font-size: 14px; font-weight: 600; color: #e8a0a0; margin-top: 8px; }
+  .pit { font-size: 14px; font-weight: 600; color: #e8a0a0; margin-top: 8px; font-variant-numeric: tabular-nums; }
   .pit.calm { color: var(--ok-soft); }
 
   .mini {
@@ -254,7 +256,10 @@
         <span class="rate" v-if="streaming">· {{ fps }} к/с</span>
       </span>
       <span class="sep">|</span>
-      <template v-if="phaseLabel">
+      <!-- Сервер помнит последний флаг и после отключения сима: без streaming
+           точка продолжала бы гореть зелёным поверх «Сим не запущен» — флаг
+           из мёртвого потока это ложь, а точка тут самое заметное на полосе. -->
+      <template v-if="phaseLabel && streaming">
         <span><span class="fled" :class="phase"></span>{{ phaseLabel }}</span>
         <span class="sep">|</span>
       </template>
@@ -320,7 +325,7 @@
         </div>
         <div>
           <div class="k">Последний</div>
-          <div class="v" :class="{ dim: !lastLap }">{{ lapTime(lastLap) }}</div>
+          <div class="v" :class="{ dim: !(lastLap > 0) }">{{ lapTime(lastLap) }}</div>
         </div>
       </div>
     </div>
@@ -347,7 +352,7 @@
         </div>
 
         <div class="feed" v-if="advice.length > 1">
-          <div v-for="a in advice.slice(1)" :key="a.id" class="msg">
+          <div v-for="a in adviceHistory" :key="a.id" class="msg">
             <div class="meta"><span>{{ eventLabel(a.event) }}</span><span>{{ a.at }}</span></div>
             <div class="text">{{ a.text }}</div>
           </div>
@@ -388,7 +393,7 @@
         lap: null, lapDistPct: 0, timeRemain: null,
         // окно последних времён круга для спарклайна — единственное состояние,
         // которого нет в кадре: сервер шлёт только последний круг
-        lapTimes: [],
+        lapTimes: [], sawPitRoad: false,
         // лента
         advice: [], adviceId: 0,
         // темп потока — честное доказательство, что кадры идут
@@ -421,8 +426,9 @@
         const s = Math.max(0, Math.round(this.timeRemain));
         return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       },
-      // «Осталось» — кругами, когда лимит кругов известен, иначе временем:
-      // в гонке по времени счётчик кругов приходит как признак «лимита нет».
+      // «Осталось» — кругами, когда сервер уже может их оценить (strategy.laps_remaining
+      // берёт remain_s / mean_lap_time), иначе часами: до первого чистого круга
+      // средний темп неизвестен, и показывается таймер сессии, а не оценка.
       remainLabel() {
         if (this.lapsRemain !== null) return `${Math.round(this.lapsRemain)} кр.`;
         return this.timeRemainLabel;
@@ -458,9 +464,12 @@
       },
       // Пит-круг переводит запас в действие. Работает и без лимита кругов:
       // топливо всё равно кончится, оценка по floor(lapsOfFuel) валидна.
+      // Порог — тот же, что у fuelHeroClass (margin < 1 → warn): иначе
+      // «Хватает до конца» спокойно стоит под тёплым геройским числом
+      // и строка действия противоречит цвету над ней.
       pitCalm() {
         return this.lapsOfFuel !== null && this.lapsRemain !== null
-          && this.lapsOfFuel >= this.lapsRemain;
+          && !this.fuelTight;
       },
       pitText() {
         if (this.lapsOfFuel === null || this.lap === null) return '';
@@ -475,9 +484,13 @@
         return parts.join(' · ');
       },
       paceHeroValue() { return this.paceDelta === null ? '—' : this.signed(this.paceDelta, 3); },
+      // best_lap_time — это LapBestLapTime, который iRacing уже обновил с учётом
+      // только что закрытого круга. Личный рекорд поэтому даёт дельту РОВНО 0,
+      // а не отрицательную: минуса в этом поле не бывает никогда. Ноль — это
+      // «только что проехал быстрее всех», зелёный, а не тёплый «медленнее».
       paceHeroClass() {
         if (this.paceDelta === null) return 'dim';
-        return this.paceDelta < 0 ? 'ok' : 'warn';
+        return this.paceDelta <= 0 ? 'ok' : 'warn';
       },
       // Нормируем по окну, а не по абсолютной шкале: разброс кругов — доли
       // секунды при времени за минуту, иначе все столбики одной высоты.
@@ -494,6 +507,10 @@
           slow: t > min * 1.005,
         }));
       },
+      // Кадры идут ~20 раз/с, и v-for пересчитывался бы на каждый, даже когда
+      // лента не меняется. Вынесенный computed кэшируется Vue и пересобирается
+      // только когда сам advice меняется, а не на каждый тик speed/rpm/lapDistPct.
+      adviceHistory() { return this.advice.slice(1); },
     },
 
     mounted() {
@@ -509,7 +526,6 @@
     unmounted() { clearInterval(this._fpsTimer); },
 
     methods: {
-      fmt(v, d) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(d); },
       // Знак пишем явно и типографским минусом: «−2.3» и «+0.4» читаются
       // краем глаза, «-2.3»/«2.3» — нет.
       signed(v, d) {
@@ -545,12 +561,31 @@
           this.lapsOfFuel = f.laps_of_fuel ?? null;
           this.lapsRemain = f.laps_remain ?? null;
           this.fuelToFinish = f.fuel_to_finish ?? null;
-          this.lastLap = f.last_lap_time;
+          // Флаг выставляем ДО проверки нового времени круга: LapLastLapTime
+          // приходит с задержкой, уже на СЛЕДУЮЩЕМ круге (см. laps.py:131), так
+          // что пилот, который заехал в боксы, к моменту прихода значения может
+          // уже снова быть на pit road — на выезде. Если бы флаг выставлялся
+          // после, вы-круг проскочил бы мимо этой проверки.
+          if (f.on_pit_road) this.sawPitRoad = true;
           // Новый круг — это НОВОЕ значение last_lap_time, а не новый кадр:
           // одно и то же время приходит десятки раз подряд весь следующий круг.
+          // Новизну сверяем со СТАРЫМ this.lastLap (а не с хвостом lapTimes) —
+          // пит-круг ниже намеренно не попадает в lapTimes, и если бы новизна
+          // проверялась по lapTimes, то же самое значение опять показалось бы
+          // «новым» на следующем кадре, когда sawPitRoad уже сброшен, и всё
+          // равно просочилось бы в спарклайн на кадр позже.
           const lt = f.last_lap_time;
-          if (lt && lt > 0 && lt !== this.lapTimes[this.lapTimes.length - 1]) {
-            this.lapTimes = [...this.lapTimes, lt].slice(-8);
+          const isNewLap = lt && lt > 0 && lt !== this.lastLap;
+          this.lastLap = lt;
+          if (isNewLap) {
+            // В-круг (заезд в боксы) и вы-круг (выезд) не показывают темп на
+            // трассе: ~124с в-лап насыщает нормализацию спарклайна и красит
+            // все чистые круги вокруг него как "медленные" на восемь кругов
+            // вперёд. Такие круги просто не попадают в окно.
+            if (!this.sawPitRoad) {
+              this.lapTimes = [...this.lapTimes, lt].slice(-8);
+            }
+            this.sawPitRoad = false;
           }
           this.paceDelta = f.pace_delta ?? null;
 
@@ -567,6 +602,10 @@
             text: f.text,
             at: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
           });
+          // Лента живёт всю сессию у экрана на второй монитор — без потолка
+          // это неограниченно растущий массив, который час за часом дороже
+          // копировать и перерисовывать.
+          if (this.advice.length > 50) this.advice.length = 50;
         } else if (f.type === 'status') {
           this.connected = f.connected;
           if (f.phase === 'disconnected' || f.phase === 'finished') {
