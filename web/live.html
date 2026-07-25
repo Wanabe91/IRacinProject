@@ -1,108 +1,653 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Live Telemetry — iRacing Coach</title>
+<title>Live — iRacing Coach</title>
 <link rel="stylesheet" href="/static/fonts.css">
 <style>
-  :root { --bg:#0a0a0a; --ink:#f2f2f2; --ink-dim:#9c9c9c;
-          --display:'Rajdhani','Segoe UI Semibold',sans-serif;
-          --body:'Barlow Semi Condensed','Segoe UI',sans-serif; }
-  * { margin:0; padding:0; box-sizing:border-box; }
-  body { background:var(--bg); color:var(--ink); font-family:var(--body); padding:32px; }
-  h1 { font-family:var(--display); font-weight:700; letter-spacing:4px;
-       text-transform:uppercase; font-size:28px; margin-bottom:8px; }
-  .status { font-size:14px; color:var(--ink-dim); margin-bottom:24px; }
-  .status.bad { color:#ff8a8a; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
-          gap:16px; max-width:760px; margin-bottom:32px; }
-  .tile { border:1px solid rgba(255,255,255,.16); border-radius:14px; padding:18px 20px;
-          background:linear-gradient(135deg,rgba(255,255,255,.07),rgba(255,255,255,.02)); }
-  .tile .k { font-family:var(--display); font-size:12px; letter-spacing:2px;
-             text-transform:uppercase; color:var(--ink-dim); }
-  .tile .v { font-family:var(--display); font-weight:700; font-size:30px; margin-top:6px; }
-  .feed { max-width:760px; }
-  .feed h2 { font-family:var(--display); letter-spacing:3px; text-transform:uppercase;
-             font-size:15px; color:var(--ink-dim); margin-bottom:12px; }
-  .advice { border-left:3px solid #7bd; padding:10px 14px; margin-bottom:10px;
-            background:rgba(255,255,255,.04); border-radius:0 8px 8px 0; }
-  a { color:var(--ink-dim); }
+  :root {
+    --bg: #0a0a0a;
+    --ink: #e8e8e8;
+    --ink-dim: #8a8a8a;
+    --accent: #ff2d2d;
+    --accent-soft: #ff7a7a;
+    --ok: #8fd89a;
+    --ok-soft: #a9cfb0;
+    --display: 'Rajdhani', 'Segoe UI Semibold', sans-serif;
+    --body: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    font-family: var(--body);
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  a { color: #c9c9c9; text-decoration: none; }
+  a:hover { color: #eaeaea; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+
+  .wrap { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+
+  /* верхняя панель — как в settings/profile */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 20px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .02));
+    border: 1px solid rgba(255, 255, 255, .09);
+  }
+  .topbar-left { display: flex; align-items: center; gap: 22px; }
+  .back {
+    font-family: var(--display);
+    font-weight: 700; font-size: 15px; letter-spacing: 2px;
+    color: #9c9c9c; text-transform: uppercase;
+  }
+  .crumb {
+    font-family: var(--display);
+    font-weight: 600; font-size: 12px; letter-spacing: 3px;
+    color: var(--ink-dim); text-transform: uppercase;
+  }
+
+  .pill {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 13px; border-radius: 9px; font-size: 13px; white-space: nowrap;
+  }
+  .pill .led { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .pill.ok { background: rgba(143, 216, 154, .07); border: 1px solid rgba(143, 216, 154, .22); color: var(--ok-soft); }
+  .pill.ok .led { background: var(--ok); box-shadow: 0 0 8px rgba(143, 216, 154, .6); }
+  .pill.bad { background: rgba(255, 45, 45, .06); border: 1px solid rgba(255, 45, 45, .22); color: #e8a0a0; }
+  .pill.bad .led { background: var(--accent); box-shadow: 0 0 8px rgba(255, 45, 45, .5); }
+  .pill.neutral { background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .1); color: #9c9c9c; }
+  .pill.neutral .led { background: #7a7a7a; }
+  .pill .rate { color: #6f6f6f; font-variant-numeric: tabular-nums; }
+
+  .card {
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .015));
+    border: 1px solid rgba(255, 255, 255, .09);
+    padding: 20px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+
+  .card-head { display: flex; align-items: center; gap: 8px; }
+  .card-dot { width: 7px; height: 7px; border-radius: 50%; background: #c9c9c9; }
+  .card-dot.accent { background: var(--accent); box-shadow: 0 0 8px rgba(255, 45, 45, .7); }
+  .card-dot.muted { background: #5a5a5a; }
+  .card-title {
+    font-family: var(--display);
+    font-weight: 600; font-size: 13px; letter-spacing: 3px;
+    color: #cfcfcf; text-transform: uppercase;
+  }
+  .card-note { margin-left: auto; font-size: 12px; color: #6f6f6f; letter-spacing: .2px; }
+
+  .banner {
+    padding: 11px 14px; border-radius: 9px;
+    background: rgba(255, 45, 45, .08); border: 1px solid rgba(255, 45, 45, .28);
+    color: #e8a0a0; font-size: 13px;
+    max-width: 1100px; width: 100%; margin: 0 auto;
+  }
+
+  /* ── каркас: полоса → слот дельты → две геройские колонки ────────────── */
+
+  .live {
+    max-width: 1100px; width: 100%; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+
+  /* ── приборная полоса ────────────────────────────────────────────── */
+
+  /* Демотированные приборы: пилот их видит в самом симе, здесь они только
+     доказывают, что поток живой. Поэтому одна переносимая строка мелким
+     кеглем, а не карточка. */
+  .strip {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+    padding: 9px 14px; border-radius: 10px;
+    font-size: 13px; color: #9c9c9c;
+    background: rgba(255, 255, 255, .03);
+    border: 1px solid rgba(255, 255, 255, .08);
+    /* На всей полосе, не только на b: процент круга обновляется ~20 раз/с
+       и без tabular-nums меняет ширину, дёргая соседние элементы флекса. */
+    font-variant-numeric: tabular-nums;
+  }
+  .strip b { color: var(--ink); font-weight: 700; }
+  .strip .sep { color: #3a3a3a; }
+
+  /* ── слот live-дельты (резерв под Spec 2) ────────────────────────── */
+
+  /* Пунктир — та же идиома, что у прежнего слота карты: честно говорит
+     «здесь пока пусто», вместо того чтобы притворяться прибором. */
+  .delta-slot {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 14px;
+    padding: 12px 14px; border-radius: 12px;
+    border: 1px dashed rgba(255, 255, 255, .18);
+    background: linear-gradient(135deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
+  }
+  .delta-slot .lbl {
+    font-family: var(--display); font-weight: 600; font-size: 12px;
+    letter-spacing: 3px; color: #8a8a8a; text-transform: uppercase;
+  }
+  .delta-slot .bar {
+    flex: 1; min-width: 140px; position: relative;
+    height: 12px; border-radius: 6px; background: rgba(255, 255, 255, .05);
+  }
+  .delta-slot .bar::before {
+    content: ''; position: absolute; left: 50%; top: -3px;
+    width: 1px; height: 18px; background: rgba(255, 255, 255, .2);
+  }
+  .delta-slot .soon { font-size: 12px; color: #6f6f6f; }
+
+  /* Пилюля статуса переезжает из топбара в полосу: «поток жив» — такой же
+     прибор, как обороты, и жить должно рядом с ними. .flat снимает с неё
+     коробку, цвет текста и светодиод остаются от .pill.ok/.bad/.neutral. */
+  .pill.flat { padding: 0; background: none; border: none; }
+
+  /* Флаг — точка цвета фазы: подпись читается, но цвет схватывается быстрее. */
+  .fled {
+    width: 8px; height: 8px; border-radius: 50%;
+    display: inline-block; margin-right: 6px; vertical-align: middle;
+    background: #7a7a7a;
+  }
+  .fled.green { background: var(--ok); box-shadow: 0 0 8px rgba(143, 216, 154, .5); }
+  .fled.yellow { background: #e8d27a; box-shadow: 0 0 8px rgba(232, 210, 122, .5); }
+  .fled.red { background: var(--accent); box-shadow: 0 0 8px rgba(255, 45, 45, .5); }
+  .fled.white { background: #e8e8e8; }
+  .fled.checkered {
+    background: linear-gradient(45deg, #e8e8e8 25%, #2a2a2a 25% 50%, #e8e8e8 50% 75%, #2a2a2a 75%);
+    background-size: 4px 4px;
+  }
+
+  /* ── геройские числа стратегии ───────────────────────────────────── */
+
+  .k { font-size: 11px; letter-spacing: 2px; color: var(--ink-dim); text-transform: uppercase; }
+  .sub { font-size: 12px; color: #6f6f6f; margin-top: 6px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+
+  .hero {
+    font-family: var(--display); font-weight: 700; font-size: 44px; line-height: .9;
+    letter-spacing: -1.5px; margin-top: 5px; font-variant-numeric: tabular-nums;
+  }
+  .hero small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--ink-dim); margin-left: 6px; }
+  .hero.ok { color: var(--ok); }
+  .hero.warn { color: var(--accent-soft); }
+  .hero.bad { color: var(--accent); }
+  .hero.dim { color: #5a5a5a; }
+
+  /* ── тренд времён круга ──────────────────────────────────────────── */
+
+  .trend { margin-top: 12px; }
+  .trend .k { display: block; margin-bottom: 6px; }
+  /* Выше столбик — медленнее круг: угасание темпа читается как подъём. */
+  .spark { display: flex; align-items: flex-end; gap: 3px; height: 34px; }
+  .spark i { flex: 1; border-radius: 2px 2px 0 0; background: rgba(143, 216, 154, .5); }
+  .spark i.slow { background: rgba(255, 122, 122, .7); }
+
+  /* Пит-круг — единственная строка на странице, которая говорит «сделай»,
+     поэтому она акцентная, а «хватает до конца» — наоборот, спокойная. */
+  .pit { font-size: 14px; font-weight: 600; color: #e8a0a0; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .pit.calm { color: var(--ok-soft); }
+
+  .mini {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 14px;
+    padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .07);
+  }
+  .mini .v {
+    font-family: var(--display); font-weight: 700; font-size: 18px; margin-top: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+  .mini .v.dim { color: #5a5a5a; }
+
+  /* ── инженер ─────────────────────────────────────────────────────── */
+
+  /* Последняя реплика вынесена из ленты: краем глаза читается одна строка,
+     а не список, в котором надо ещё найти свежую. */
+  .call { border-left: 2px solid rgba(255, 45, 45, .6); padding: 2px 0 2px 13px; }
+  .call .text { font-size: 16px; line-height: 1.4; color: #ececec; margin-top: 5px; }
+
+  .feed { display: flex; flex-direction: column; gap: 10px; max-height: 300px; overflow-y: auto; }
+  .msg { border-left: 2px solid rgba(255, 45, 45, .32); padding: 6px 0 6px 13px; }
+  .msg .text { font-size: 13px; line-height: 1.45; margin-top: 4px; color: #c9c9c9; }
+  .call .meta, .msg .meta {
+    display: flex; gap: 10px; align-items: baseline;
+    font-size: 10px; letter-spacing: 2px; color: #6f6f6f; text-transform: uppercase;
+  }
+  .empty { font-size: 13px; color: #6f6f6f; line-height: 1.5; }
+
+  /* Основной сценарий — широкий второй монитор. Уже 900px колонки становятся
+     теснее пользы: складываем в стек, стратегия выше инженера. */
+  @media (max-width: 900px) {
+    .cols { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .topbar { flex-direction: column; align-items: flex-start; }
+    .strip { font-size: 12px; gap: 6px 12px; }
+    .strip .sep { display: none; }
+    .hero { font-size: 36px; }
+    .mini { grid-template-columns: 1fr 1fr; }
+  }
 </style>
 </head>
 <body>
-<div id="app">
-  <h1>Live Telemetry</h1>
-  <div class="status" :class="{ bad: !connected }">{{ statusLine }}</div>
+<div id="app" class="wrap">
 
-  <div class="grid">
-    <div class="tile"><div class="k">Fuel</div><div class="v">{{ fmt(fuel, 1) }} л</div></div>
-    <div class="tile"><div class="k">Laps left (fuel)</div><div class="v">{{ fmt(lapsOfFuel, 1) }}</div></div>
-    <div class="tile"><div class="k">Laps to end</div><div class="v">{{ lapsRemain ?? '—' }}</div></div>
-    <div class="tile"><div class="k">Last lap</div><div class="v">{{ fmt(lastLap, 3) }}</div></div>
-    <div class="tile"><div class="k">Delta</div><div class="v">{{ fmt(paceDelta, 3) }}</div></div>
+  <div class="topbar">
+    <div class="topbar-left">
+      <a class="back" href="/main">&larr; iRacing Coach</a>
+      <span class="crumb">Live</span>
+    </div>
   </div>
 
-  <div class="feed">
-    <h2>Инженер</h2>
-    <div v-if="!advice.length" class="status">Пока тихо — подсказки появятся по ходу стинта.</div>
-    <div v-for="(a, i) in advice" :key="i" class="advice">{{ a }}</div>
-  </div>
+  <div class="banner" v-if="error">{{ error }}</div>
 
-  <p style="margin-top:32px"><a href="/">&larr; На главную</a></p>
+  <div class="live">
+
+    <!-- ПРИБОРНАЯ ПОЛОСА -->
+    <div class="strip">
+      <span class="pill flat" :class="pillClass">
+        <span class="led"></span>
+        <span>{{ statusText }}</span>
+        <span class="rate" v-if="streaming">· {{ fps }} к/с</span>
+      </span>
+      <span class="sep">|</span>
+      <!-- Сервер помнит последний флаг и после отключения сима: без streaming
+           точка продолжала бы гореть зелёным поверх «Сим не запущен» — флаг
+           из мёртвого потока это ложь, а точка тут самое заметное на полосе. -->
+      <template v-if="phaseLabel && streaming">
+        <span><span class="fled" :class="phase"></span>{{ phaseLabel }}</span>
+        <span class="sep">|</span>
+      </template>
+      <span><b>{{ speedKmh }}</b> км/ч</span>
+      <span class="sep">|</span>
+      <span>G<b>{{ gearLabel }}</b></span>
+      <span class="sep">|</span>
+      <span><b>{{ rpmLabel }}</b> об</span>
+      <span class="sep">|</span>
+      <span>Круг <b>{{ lap ?? '—' }}</b> · {{ lapPctLabel }}</span>
+      <span class="sep">|</span>
+      <span>Осталось <b>{{ remainLabel }}</b></span>
+    </div>
+
+    <!-- СЛОТ LIVE-ДЕЛЬТЫ — резерв под Spec 2 -->
+    <div class="delta-slot">
+      <span class="lbl">Δ к лучшему кругу</span>
+      <span class="bar"></span>
+      <span class="soon">появится отдельным этапом</span>
+    </div>
+
+    <div class="cols">
+
+    <!-- СТРАТЕГИЯ -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-dot" :class="fuelTight ? 'accent' : ''"></span>
+        <span class="card-title">Стратегия</span>
+      </div>
+
+      <div>
+        <div class="k">Топливо — запас</div>
+        <div class="hero" :class="fuelHeroClass">
+          {{ fuelHeroValue }}<small v-if="fuelHeroUnit"> {{ fuelHeroUnit }}</small>
+        </div>
+        <div class="pit" :class="{ calm: pitCalm }" v-if="pitText">{{ pitText }}</div>
+        <div class="sub">{{ fuelSub }}</div>
+      </div>
+
+      <div>
+        <div class="k">Темп — последний круг к лучшему</div>
+        <div class="hero" :class="paceHeroClass">{{ paceHeroValue }}</div>
+
+        <div class="trend">
+          <template v-if="lapBars.length">
+            <span class="k">Темп по кругам (посл. {{ lapBars.length }})</span>
+            <div class="spark">
+              <i v-for="b in lapBars" :key="b.key" :class="{ slow: b.slow }" :style="{ height: b.height }"></i>
+            </div>
+          </template>
+          <template v-else>
+            <span class="k">Темп по кругам</span>
+            <div class="sub">копим круги — нужно хотя бы два закрытых</div>
+          </template>
+        </div>
+      </div>
+
+      <div class="mini">
+        <div><div class="k">Бак</div><div class="v">{{ litres(fuel) }}</div></div>
+        <div>
+          <div class="k">Долить</div>
+          <div class="v" :class="{ dim: fuelToFinish === null }">{{ litres(fuelToFinish) }}</div>
+        </div>
+        <div>
+          <div class="k">Последний</div>
+          <div class="v" :class="{ dim: !(lastLap > 0) }">{{ lapTime(lastLap) }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ИНЖЕНЕР -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-dot" :class="advice.length ? 'accent' : 'muted'"></span>
+        <span class="card-title">Инженер</span>
+        <span class="card-note" v-if="advice.length">{{ advice.length }}</span>
+      </div>
+
+      <div v-if="!advice.length" class="empty">
+        Инженер выходит на связь по событиям: закрытый круг, смена флага, вылет,
+        топливо впритык. Пока таких не было.
+      </div>
+
+      <template v-else>
+        <div class="call">
+          <div class="meta">
+            <span>{{ eventLabel(advice[0].event) }}</span><span>{{ advice[0].at }}</span>
+          </div>
+          <div class="text">{{ advice[0].text }}</div>
+        </div>
+
+        <div class="feed" v-if="advice.length > 1">
+          <div v-for="a in adviceHistory" :key="a.id" class="msg">
+            <div class="meta"><span>{{ eventLabel(a.event) }}</span><span>{{ a.at }}</span></div>
+            <div class="text">{{ a.text }}</div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
 </div>
+</div>
+
 <script src="/static/vendor/vue.global.prod.js"></script>
 <script>
   const { createApp } = Vue;
+
+  const EVENT_LABELS = {
+    lap_completed: 'Круг закрыт',
+    fuel_marginal: 'Топливо',
+    flag_change: 'Флаг',
+    off_track: 'Вылет',
+  };
+  const PHASE_LABELS = {
+    green: 'зелёный',
+    yellow: 'жёлтый',
+    red: 'красный',
+    white: 'белый',
+    checkered: 'клетчатый',
+  };
+
   createApp({
     data() {
-      return { connected:false, phase:'', active:false,
-               fuel:null, lapsOfFuel:null, lapsRemain:null, lastLap:null,
-               paceDelta:null, advice:[] };
+      return {
+        connected: false, streaming: false, phase: '', error: '',
+        // стратегия
+        fuel: null, fuelPerLap: null, lapsOfFuel: null, lapsRemain: null,
+        fuelToFinish: null, lastLap: null, paceDelta: null,
+        // приборы — демотированы в полосу
+        speed: 0, gear: 0, rpm: 0,
+        lap: null, lapDistPct: 0, timeRemain: null,
+        // окно последних времён круга для спарклайна — единственное состояние,
+        // которого нет в кадре: сервер шлёт только последний круг
+        lapTimes: [], sawPitRoad: false,
+        // лента
+        advice: [], adviceId: 0,
+        // темп потока — честное доказательство, что кадры идут
+        fps: 0, _ticks: 0,
+      };
     },
+
     computed: {
-      statusLine() {
-        if (!this.connected) return 'Сим не запущен — жду подключения.';
-        return `Подключено · фаза: ${this.phase || '—'}`;
+      pillClass() {
+        if (this.streaming) return 'ok';
+        return this.connected ? 'neutral' : 'bad';
       },
+      statusText() {
+        if (this.streaming) return 'Приём';
+        if (this.connected) return 'Сим на связи — жду кадры';
+        return 'Сим не запущен — жду подключения';
+      },
+      phaseLabel() { return PHASE_LABELS[this.phase] || ''; },
+
+      speedKmh() { return Math.round((this.speed || 0) * 3.6); },
+      gearLabel() {
+        if (this.gear === -1) return 'R';
+        if (!this.gear) return 'N';
+        return String(this.gear);
+      },
+      rpmLabel() { return this.rpm ? Math.round(this.rpm).toLocaleString('ru-RU') : '—'; },
+      lapPctLabel() { return `${Math.round((this.lapDistPct || 0) * 100)}%`; },
+      timeRemainLabel() {
+        if (this.timeRemain === null) return '—';
+        const s = Math.max(0, Math.round(this.timeRemain));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      },
+      // «Осталось» — кругами, когда сервер уже может их оценить (strategy.laps_remaining
+      // берёт remain_s / mean_lap_time), иначе часами: до первого чистого круга
+      // средний темп неизвестен, и показывается таймер сессии, а не оценка.
+      remainLabel() {
+        if (this.lapsRemain !== null) return `${Math.round(this.lapsRemain)} кр.`;
+        return this.timeRemainLabel;
+      },
+      fuelTight() {
+        return this.lapsOfFuel !== null && this.lapsRemain !== null
+          && this.lapsOfFuel < this.lapsRemain + 1;
+      },
+      // Маржа: сколько кругов топлива сверх того, что осталось ехать.
+      // null — когда одна из половин неизвестна (нет чистого круга либо
+      // сессия без лимита кругов); это «не знаю», а не «ноль».
+      fuelMargin() {
+        if (this.lapsOfFuel === null || this.lapsRemain === null) return null;
+        return this.lapsOfFuel - this.lapsRemain;
+      },
+      fuelHeroValue() {
+        if (this.lapsOfFuel === null) return '—';
+        if (this.lapsRemain === null) return this.lapsOfFuel.toFixed(1);
+        return this.signed(this.fuelMargin, 1);
+      },
+      fuelHeroUnit() {
+        if (this.lapsOfFuel === null) return '';
+        // Без лимита кругов маржи нет — показываем сам запас, и подпись обязана
+        // сказать, что это запас, а не дефицит.
+        return this.lapsRemain === null ? 'круга запаса' : 'круга';
+      },
+      fuelHeroClass() {
+        if (this.lapsOfFuel === null) return 'dim';
+        const m = this.fuelMargin;
+        if (m === null) return '';
+        if (m < 0) return 'bad';
+        return m < 1 ? 'warn' : 'ok';
+      },
+      // Пит-круг переводит запас в действие. Работает и без лимита кругов:
+      // топливо всё равно кончится, оценка по floor(lapsOfFuel) валидна.
+      // Порог — тот же, что у fuelHeroClass (margin < 1 → warn): иначе
+      // «Хватает до конца» спокойно стоит под тёплым геройским числом
+      // и строка действия противоречит цвету над ней.
+      pitCalm() {
+        return this.lapsOfFuel !== null && this.lapsRemain !== null
+          && !this.fuelTight;
+      },
+      pitText() {
+        if (this.lapsOfFuel === null || this.lap === null) return '';
+        if (this.pitCalm) return 'Хватает до конца';
+        return `▸ Пит не позже кругу ${this.lap + Math.floor(this.lapsOfFuel)}`;
+      },
+      fuelSub() {
+        if (this.lapsOfFuel === null) return 'нужен круг без боксов';
+        const parts = [`${this.lapsOfFuel.toFixed(1)} хватит`];
+        if (this.lapsRemain !== null) parts.push(`${Math.round(this.lapsRemain)} до конца`);
+        if (this.fuelPerLap !== null) parts.push(`${this.fuelPerLap.toFixed(2)} л/круг`);
+        return parts.join(' · ');
+      },
+      paceHeroValue() { return this.paceDelta === null ? '—' : this.signed(this.paceDelta, 3); },
+      // best_lap_time — это LapBestLapTime, который iRacing уже обновил с учётом
+      // только что закрытого круга. Личный рекорд поэтому даёт дельту РОВНО 0,
+      // а не отрицательную: минуса в этом поле не бывает никогда. Ноль — это
+      // «только что проехал быстрее всех», зелёный, а не тёплый «медленнее».
+      paceHeroClass() {
+        if (this.paceDelta === null) return 'dim';
+        return this.paceDelta <= 0 ? 'ok' : 'warn';
+      },
+      // Нормируем по окну, а не по абсолютной шкале: разброс кругов — доли
+      // секунды при времени за минуту, иначе все столбики одной высоты.
+      // Пол в 25% оставляет самый быстрый круг видимым, а не нулевым.
+      lapBars() {
+        const xs = this.lapTimes;
+        if (xs.length < 2) return [];
+        const min = Math.min(...xs);
+        const max = Math.max(...xs);
+        const span = (max - min) || 1;
+        return xs.map((t, i) => ({
+          key: i,
+          height: `${25 + Math.round(((t - min) / span) * 75)}%`,
+          slow: t > min * 1.005,
+        }));
+      },
+      // Кадры идут ~20 раз/с, и v-for пересчитывался бы на каждый, даже когда
+      // лента не меняется. Вынесенный computed кэшируется Vue и пересобирается
+      // только когда сам advice меняется, а не на каждый тик speed/rpm/lapDistPct.
+      adviceHistory() { return this.advice.slice(1); },
     },
-    async mounted() {
-      try {
-        const s = await fetch('/api/live/status');
-        if (s.ok) { const b = await s.json(); this.connected = b.connected; this.phase = b.phase; }
-      } catch (e) { /* статус необязателен для старта потока */ }
+
+    mounted() {
+      this.checkStatus();
       this.stream();
+      // Считаем кадры посекундно: пилот должен видеть, что поток живой, даже
+      // когда машина стоит и все числа на экране законно не меняются.
+      this._fpsTimer = setInterval(() => {
+        this.fps = this._ticks;
+        this._ticks = 0;
+      }, 1000);
     },
+    unmounted() { clearInterval(this._fpsTimer); },
+
     methods: {
-      fmt(v, d) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(d); },
+      // Знак пишем явно и типографским минусом: «−2.3» и «+0.4» читаются
+      // краем глаза, «-2.3»/«2.3» — нет.
+      signed(v, d) {
+        if (v === null || v === undefined) return '—';
+        const s = Number(v).toFixed(d);
+        return v > 0 ? `+${s}` : s.replace('-', '−');
+      },
+      litres(v) { return (v === null || v === undefined) ? '—' : `${Number(v).toFixed(2)} л`; },
+      lapTime(v) {
+        // iRacing шлёт -1 в LapLastLapTime как сигнал «валидного круга ещё нет»
+        if (v === null || v === undefined || v <= 0) return '—';
+        const m = Math.floor(v / 60);
+        return m ? `${m}:${(v - m * 60).toFixed(3).padStart(6, '0')}` : v.toFixed(3);
+      },
+      eventLabel(name) { return EVENT_LABELS[name] || name; },
+
+      async checkStatus() {
+        try {
+          const r = await fetch('/api/live/status');
+          if (!r.ok) return;                       // тело ошибки FastAPI — тоже JSON
+          const b = await r.json();
+          this.connected = b.connected;
+          this.phase = b.phase;
+        } catch (e) { /* статус необязателен: поток поднимет связь сам */ }
+      },
+
       applyFrame(f) {
         if (f.type === 'telemetry') {
-          this.fuel = f.fuel; this.lapsRemain = f.laps_remain; this.lastLap = f.last_lap_time;
-          if (f.laps_of_fuel !== undefined) this.lapsOfFuel = f.laps_of_fuel;
-          if (f.pace_delta !== undefined) this.paceDelta = f.pace_delta;
+          this._ticks += 1;
+          this.connected = true;
+          this.fuel = f.fuel;
+          this.fuelPerLap = f.fuel_per_lap ?? null;
+          this.lapsOfFuel = f.laps_of_fuel ?? null;
+          this.lapsRemain = f.laps_remain ?? null;
+          this.fuelToFinish = f.fuel_to_finish ?? null;
+          // Флаг выставляем ДО проверки нового времени круга: LapLastLapTime
+          // приходит с задержкой, уже на СЛЕДУЮЩЕМ круге (см. laps.py:131), так
+          // что пилот, который заехал в боксы, к моменту прихода значения может
+          // уже снова быть на pit road — на выезде. Если бы флаг выставлялся
+          // после, вы-круг проскочил бы мимо этой проверки.
+          if (f.on_pit_road) this.sawPitRoad = true;
+          // Новый круг — это НОВОЕ значение last_lap_time, а не новый кадр:
+          // одно и то же время приходит десятки раз подряд весь следующий круг.
+          // Новизну сверяем со СТАРЫМ this.lastLap (а не с хвостом lapTimes) —
+          // пит-круг ниже намеренно не попадает в lapTimes, и если бы новизна
+          // проверялась по lapTimes, то же самое значение опять показалось бы
+          // «новым» на следующем кадре, когда sawPitRoad уже сброшен, и всё
+          // равно просочилось бы в спарклайн на кадр позже.
+          const lt = f.last_lap_time;
+          const isNewLap = lt && lt > 0 && lt !== this.lastLap;
+          this.lastLap = lt;
+          if (isNewLap) {
+            // В-круг (заезд в боксы) и вы-круг (выезд) не показывают темп на
+            // трассе: ~124с в-лап насыщает нормализацию спарклайна и красит
+            // все чистые круги вокруг него как "медленные" на восемь кругов
+            // вперёд. Такие круги просто не попадают в окно.
+            if (!this.sawPitRoad) {
+              this.lapTimes = [...this.lapTimes, lt].slice(-8);
+            }
+            this.sawPitRoad = false;
+          }
+          this.paceDelta = f.pace_delta ?? null;
+
+          this.speed = f.speed ?? 0;
+          this.gear = f.gear ?? 0;
+          this.rpm = f.rpm ?? 0;
+          this.lap = f.lap ?? null;
+          this.lapDistPct = f.lap_dist_pct ?? 0;
+          this.timeRemain = f.session_time_remain ?? null;
         } else if (f.type === 'advice') {
-          this.advice.unshift(f.text);
+          this.advice.unshift({
+            id: ++this.adviceId,
+            event: f.event,
+            text: f.text,
+            at: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
+          });
+          // Лента живёт всю сессию у экрана на второй монитор — без потолка
+          // это неограниченно растущий массив, который час за часом дороже
+          // копировать и перерисовывать.
+          if (this.advice.length > 50) this.advice.length = 50;
         } else if (f.type === 'status') {
-          this.connected = f.connected; this.phase = f.phase;
+          this.connected = f.connected;
+          if (f.phase === 'disconnected' || f.phase === 'finished') {
+            this.streaming = false;
+            this.fps = 0;
+          } else {
+            this.phase = f.phase;
+          }
         }
       },
+
       async stream() {
-        const r = await fetch('/api/live/stream');
-        if (!r.ok) { this.connected = false; return; }
-        const reader = r.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
+        // Один разрыв не должен хоронить страницу: движок на сервере переживает
+        // выход из сессии и поднимается снова, вкладка обязана вести себя так же.
         while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream:true });
-          let sep;
-          while ((sep = buffer.indexOf('\n\n')) >= 0) {
-            const frame = buffer.slice(0, sep);
-            buffer = buffer.slice(sep + 2);
-            const line = frame.split('\n').find((l) => l.startsWith('data:'));
-            if (line) this.applyFrame(JSON.parse(line.slice(5).trim()));
+          try {
+            const r = await fetch('/api/live/stream');
+            if (!r.ok) throw new Error(`поток недоступен (${r.status})`);
+            this.error = '';
+            this.streaming = true;
+            const reader = r.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              let sep;
+              while ((sep = buffer.indexOf('\n\n')) >= 0) {
+                const chunk = buffer.slice(0, sep);
+                buffer = buffer.slice(sep + 2);
+                const line = chunk.split('\n').find((l) => l.startsWith('data:'));
+                if (line) this.applyFrame(JSON.parse(line.slice(5).trim()));
+              }
+            }
+          } catch (e) {
+            this.error = `Поток телеметрии прервался: ${e.message}. Переподключаюсь.`;
           }
+          this.streaming = false;
+          this.fps = 0;
+          await new Promise((res) => setTimeout(res, 2000));
+          this.checkStatus();
         }
       },
     },

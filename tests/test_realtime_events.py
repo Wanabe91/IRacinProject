@@ -65,3 +65,23 @@ def test_event_snapshot_is_dict():
     lap_events = [e for e in events if e.name == "lap_completed"]
     assert lap_events and isinstance(lap_events[0], Event)
     assert isinstance(lap_events[0].snapshot, dict)
+
+
+def test_off_track_silent_on_pit_road():
+    """PlayerTrackSurface: 1 — в боксе, 2 — подъезд к боксам, 3 — на трассе.
+    Заезд в боксы не сход: иначе инженер орёт «вылетел» на каждом пит-стопе и
+    защёлкивается, а настоящий вылет потом уже не сообщит."""
+    det = Detectors()
+    det.poll(_state(surface=3))
+    assert not any(e.name == "off_track" for e in det.poll(_state(surface=1)))
+    assert not any(e.name == "off_track" for e in det.poll(_state(surface=2)))
+    # Вернулись на трассу и реально вылетели — вот теперь событие.
+    det.poll(_state(surface=3))
+    assert any(e.name == "off_track" for e in det.poll(_state(surface=0)))
+
+
+def test_fuel_marginal_silent_when_session_unlimited():
+    """В сессии без лимита кругов «до конца» неизвестно — сравнивать не с чем."""
+    det = Detectors(margin_laps=1.0)
+    st = _state(fuel_used=[4.0], fuel_level=12.0, laps_remain=32767)
+    assert not any(e.name == "fuel_marginal" for e in det.poll(st))

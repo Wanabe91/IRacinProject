@@ -61,3 +61,41 @@ def test_fuel_to_finish_zero_when_enough():
 def test_pace_delta():
     st = _state([], [], fuel_level=40.0, last_lap=31.2, best_lap=30.0)
     assert math.isclose(strategy.pace_delta(st), 1.2, abs_tol=1e-9)
+
+
+def test_laps_remaining_ignores_unlimited_sentinel():
+    """iRacing шлёт SessionLapsRemain=32767 в сессиях без лимита кругов (практика,
+    тренировка). Принять сентинел за настоящее число — значит выдать «до конца
+    32767 кругов» и сделать топливный детектор вечно-истинным."""
+    st = _state([4.0], [], fuel_level=40.0, laps_remain=32767, time_remain=-1.0)
+    assert strategy.laps_remaining(st) is None
+
+
+def test_laps_remaining_uses_time_when_laps_unlimited():
+    """Сентинел не должен закрывать дорогу к оценке по остатку времени."""
+    st = _state([4.0], [60.0], fuel_level=40.0, laps_remain=32767, time_remain=300.0)
+    assert strategy.laps_remaining(st) == 5.0
+
+
+def test_fuel_to_finish_none_when_session_unlimited():
+    st = _state([4.0], [], fuel_level=40.0, laps_remain=32767, time_remain=-1.0)
+    assert strategy.fuel_to_finish(st) is None
+
+
+def test_laps_remaining_ignores_unlimited_time_sentinel():
+    """Второй сентинел того же класса: в сессии без лимита времени iRacing шлёт
+    SessionTimeRemain=604800 (семь суток). Через него «кругов до конца» снова
+    становится числом с потолка — 6720 вместо честного «не знаю»."""
+    st = _state([4.0], [90.0], fuel_level=40.0, laps_remain=32767, time_remain=604800.0)
+    assert strategy.laps_remaining(st) is None
+
+
+def test_time_remaining_honest_about_unlimited():
+    """`session_time_remain` уезжает в кадр напрямую, поэтому сентинел обязан
+    гаснуть здесь же: иначе на экране «до конца 10080:00»."""
+    limited = _state([], [], fuel_level=40.0, time_remain=900.0)
+    assert strategy.time_remaining(limited) == 900.0
+    unlimited = _state([], [], fuel_level=40.0, time_remain=604800.0)
+    assert strategy.time_remaining(unlimited) is None
+    unknown = _state([], [], fuel_level=40.0, time_remain=-1.0)
+    assert strategy.time_remaining(unknown) is None

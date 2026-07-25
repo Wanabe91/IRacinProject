@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import strategy
-from .source import phase_of
+from .source import SURFACE_NOT_IN_WORLD, SURFACE_OFF_TRACK, phase_of
 from .state import StintState
 
 
@@ -72,8 +72,11 @@ class Detectors:
             self._last_phase = phase
             events.append(Event("flag_change", {**_snapshot(state), "phase": phase}))
 
-        # Сход с трассы (PlayerTrackSurface != 3 — на трассе).
-        off = state.track_surface != 3
+        # Сход с трассы. Именно `OFF_TRACK`, а не «всё, что не трасса»: боксы и
+        # подъезд к ним — тоже не трасса, и по прежнему условию инженер кричал
+        # «вылетел» на каждом заезде в боксы. Хуже того, детектор эджевый: после
+        # ложного срабатывания он защёлкивается, и настоящий вылет уже молчит.
+        off = state.track_surface in (SURFACE_OFF_TRACK, SURFACE_NOT_IN_WORLD)
         if off and not self._off_track_reported:
             self._off_track_reported = True
             events.append(Event("off_track", _snapshot(state)))

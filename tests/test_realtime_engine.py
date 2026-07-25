@@ -172,3 +172,82 @@ def test_engine_terminates_when_source_raises(race_ibt):
     frames = _drain(sub)
     assert frames[-1]["type"] == "status" and frames[-1]["phase"] == "finished"
     assert eng.finished is True
+
+
+def test_telemetry_frame_carries_live_hud_channels(race_ibt):
+    """Кадр обязан нести быстрые каналы, а не только медленные агрегаты стратегии:
+    иначе страница в боксах неотличима от зависшей — все плитки стоят."""
+    eng = Engine(source.ReplaySource(race_ibt, interval_s=0.0), telemetry_hz=10.0)
+    sub = eng.subscribe()
+    eng.start()
+    telemetry = [f for f in _drain(sub) if f["type"] == "telemetry"]
+    for key in ("speed", "lap", "lap_dist_pct", "gear", "throttle", "brake", "rpm",
+                "steering", "session_time_remain"):
+        assert key in telemetry[0], key
+    # Быстрый канал реально меняется от кадра к кадру.
+    assert len({f["lap_dist_pct"] for f in telemetry}) > 10
+
+
+def test_engine_reconnects_when_live_source_drops():
+    """Живой сим отвалился (вышел в меню, смена сессии) — движок обязан подождать
+    и подняться снова. Сейчас `_run` ставит finished=True навсегда, а `start()`
+    идемпотентен, поэтому /live мёртв до перезапуска uvicorn."""
+    import threading
+
+    from iracing_coach.realtime.source import Frame
+
+    class _FlakyLiveSource:
+        reconnects = True
+
+        def __init__(self):
+            self.runs = 0
+            self.second_run = threading.Event()
+
+        def connected(self):
+            return True
+
+        def frames(self):
+            self.runs += 1
+            if self.runs >= 2:
+                self.second_run.set()
+            for i in range(3):
+                yield Frame(
+                    session_time=float(i), lap=0, lap_dist_pct=0.0, lap_completed=0,
+                    fuel_level=50.0, speed=10.0, on_pit_road=False, track_surface=3,
+                    session_flags=0x0004, session_laps_remain=5,
+                    session_time_remain=100.0, lap_last_time=0.0, lap_best_time=0.0,
+                )
+
+    src = _FlakyLiveSource()
+    eng = Engine(src, telemetry_hz=0.0, reconnect_delay_s=0.01)
+    sub = eng.subscribe()
+    eng.start()
+    assert src.second_run.wait(timeout=5.0), "движок не переподключился"
+    assert eng.finished is False
+    eng.stop()
+
+
+def test_engine_announces_lost_connection_to_subscribers():
+    """Обрыв должен быть виден пилоту кадром статуса, а не тишиной в потоке."""
+    from iracing_coach.realtime.source import Frame
+
+    class _OneShotLiveSource:
+        reconnects = True
+
+        def connected(self):
+            return False
+
+        def frames(self):
+            yield Frame(
+                session_time=0.0, lap=0, lap_dist_pct=0.0, lap_completed=0,
+                fuel_level=50.0, speed=0.0, on_pit_road=False, track_surface=3,
+                session_flags=0x0004, session_laps_remain=5,
+                session_time_remain=100.0, lap_last_time=0.0, lap_best_time=0.0,
+            )
+
+    eng = Engine(_OneShotLiveSource(), telemetry_hz=0.0, reconnect_delay_s=0.01)
+    sub = eng.subscribe()
+    eng.start()
+    seen = [sub.get(timeout=2.0) for _ in range(3)]
+    eng.stop()
+    assert any(f["type"] == "status" and f["phase"] == "disconnected" for f in seen)

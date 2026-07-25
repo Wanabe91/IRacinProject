@@ -16,8 +16,8 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -722,6 +722,10 @@ def _get_live_engine() -> Engine:
                 advisor=_build_advisor(),
                 avg_laps=cfg_s.live_fuel_avg_laps,
                 margin_laps=cfg_s.live_fuel_margin_laps,
+                # 20 Гц: HUD показывает газ/тормоз/руль, и на 10 Гц они заметно
+                # запаздывают. Источник живьём даёт ~32 Гц, так что прорежение
+                # остаётся настоящим, а не фиктивным.
+                telemetry_hz=20.0,
             )
     return _live
 
@@ -775,7 +779,7 @@ def live_stream() -> StreamingResponse:
 @app.get("/live")
 def live_page() -> FileResponse:
     """Страница живой телеметрии. Открывается без учётки — realtime account-free."""
-    return FileResponse(WEB_DIR / "live.html")
+    return _page("live.html")
 
 
 # -- настройки ---------------------------------------------------------------
@@ -951,7 +955,7 @@ def validate_path(path: str) -> dict:
 @app.get("/settings")
 def settings_page() -> FileResponse:
     """Страница настроек: провайдер, пути, предпочтения. Открывается без учётки."""
-    return FileResponse(WEB_DIR / "settings.html")
+    return _page("settings.html")
 
 
 # -- профиль пилота ----------------------------------------------------------
@@ -968,10 +972,39 @@ def get_profile() -> dict:
         return profile_mod.build(conn)
 
 
+#: Ответ зависит от состояния входа, поэтому его нельзя даже класть в кэш:
+#: тот, кто открывал `/profile` до выхода, иначе продолжает видеть страницу.
+_NO_STORE = {"Cache-Control": "no-store"}
+
+#: Остальные страницы кэшировать можно, но только с переспросом. `FileResponse`
+#: шлёт `last-modified`/`etag` и ни одного `Cache-Control`, а без него браузер
+#: берёт эвристическую свежесть (доля возраста файла) и отдаёт страницу из кэша,
+#: вообще не сходив на сервер. После правки вёрстки пользователь ещё часами
+#: видит старую разметку — со сломанными ссылками на переехавшие маршруты.
+#: `no-cache` не запрещает хранить, а требует ревалидации: браузер спрашивает
+#: каждый раз и в неизменном случае получает дешёвый 304.
+_REVALIDATE = {"Cache-Control": "no-cache"}
+
+
+def _page(name: str) -> FileResponse:
+    """Отдать страницу из `web/` так, чтобы браузер не показывал старую версию."""
+    return FileResponse(WEB_DIR / name, headers=_REVALIDATE)
+
+
 @app.get("/profile")
-def profile_page() -> FileResponse:
-    """Страница профиля пилота. Открывается без учётки."""
-    return FileResponse(WEB_DIR / "profile.html")
+def profile_page() -> Response:
+    """Страница профиля пилота — за входом.
+
+    Гейт стоит на странице, а не на `/api/profile`: сама сводка считается по
+    локальной базе и учётки не требует, но профиль — это «кто я в iRacing»,
+    и показывать его анониму нечестно. Редирект серверный, потому что ссылку
+    в навигации можно обойти набором `/profile` руками; `next` возвращает
+    пилота туда, куда он шёл.
+    """
+    if not webdata_auth.has_credentials():
+        return RedirectResponse("/?next=/profile", status_code=307,
+                                headers=_NO_STORE)
+    return FileResponse(WEB_DIR / "profile.html", headers=_NO_STORE)
 
 
 # -- аутентификация онлайн-слоя ----------------------------------------------
@@ -1033,16 +1066,27 @@ def auth_status() -> dict:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    """Точка входа: выбор между разбором сессий и живой телеметрией."""
-    return FileResponse(WEB_DIR / "index.html")
+def login_page() -> FileResponse:
+    """Вход — с него открывается сайт. Форма шлёт `POST /api/auth/login`.
+
+    Вход не обязателен: ссылка «без входа» уводит на ту же `/main`, потому что
+    локальный анализ учётки не требует. Сюда же разворачивает гейт `/profile`,
+    добавляя `?next=`.
+    """
+    return _page("login.html")
+
+
+@app.get("/main")
+def main_page() -> FileResponse:
+    """Развилка после входа: разбор прошлых сессий или живая телеметрия."""
+    return _page("main.html")
 
 
 @app.get("/analysis")
 def analysis() -> FileResponse:
     """Дашборд разбора кругов. Данные тянет теми же /api/* ручками, открывается
     без учётки — учётка нужна только онлайн-обогащению (каталог, синк)."""
-    return FileResponse(WEB_DIR / "analysis.html")
+    return _page("analysis.html")
 
 
 if WEB_DIR.exists():
