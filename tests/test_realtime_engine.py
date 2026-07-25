@@ -65,6 +65,18 @@ def test_late_subscriber_after_finish_gets_terminal_frame(race_ibt):
     assert frame == {"type": "status", "connected": True, "phase": "finished"}
 
 
+def test_telemetry_frame_carries_strategy_numbers(race_ibt):
+    from iracing_coach.realtime.engine import Engine
+
+    eng = Engine(source.ReplaySource(race_ibt, interval_s=0.0), telemetry_hz=5.0)
+    sub = eng.subscribe()
+    eng.start()
+    telemetry = [f for f in _drain(sub) if f["type"] == "telemetry"]
+    # К концу стинта набраны круги ⇒ появляются числа стратегии (не None).
+    assert any(f.get("laps_of_fuel") is not None for f in telemetry)
+    assert any(f.get("fuel_per_lap") is not None for f in telemetry)
+
+
 def test_engine_emits_advice_frames(race_ibt):
     from iracing_coach.realtime.engine import Engine
 

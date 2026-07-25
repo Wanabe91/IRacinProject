@@ -15,6 +15,7 @@ from __future__ import annotations
 import queue
 import threading
 
+from . import strategy
 from .channel import Advice, AdviceChannel, NullChannel, template_text
 from .events import Detectors
 from .source import TelemetrySource, phase_of
@@ -116,7 +117,7 @@ class Engine:
         self.channel.deliver(Advice(event=event.name, text=text, snapshot=event.snapshot))
 
     def _telemetry_frame(self) -> dict:
-        """Прорежённый снимок датчиков. В M2 сюда добавятся числа стратегии."""
+        """Прорежённый снимок датчиков плюс числа стратегии (их считает strategy.py)."""
         snap = self.state.snapshot()
         return {
             "type": "telemetry",
@@ -126,6 +127,9 @@ class Engine:
             "last_lap_time": snap["last_lap_time"],
             "best_lap_time": snap["best_lap_time"],
             "on_pit_road": snap["on_pit_road"],
+            "fuel_per_lap": strategy.fuel_per_lap(self.state),
+            "laps_of_fuel": strategy.laps_of_fuel(self.state),
+            "pace_delta": strategy.pace_delta(self.state),
         }
 
     def _status_frame(self, phase: str | None = None) -> dict:

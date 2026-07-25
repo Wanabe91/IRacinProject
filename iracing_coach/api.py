@@ -686,7 +686,13 @@ def _get_live_engine() -> Engine:
     global _live
     with _live_lock:
         if _live is None:
-            _live = Engine(live_source.IrsdkSource())
+            conn = db.connect(db.DEFAULT_DB_PATH, ensure_schema=False, check_same_thread=False)
+            from .realtime.channel import TextChannel
+
+            _live = Engine(
+                live_source.IrsdkSource(),
+                channel=TextChannel(conn, session_ref="live"),
+            )
     return _live
 
 
