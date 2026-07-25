@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -41,24 +42,30 @@ class NullChannel:
 
 
 class TextChannel:
-    """Пишет подсказку в `live_advice`. `session_ref` — метка источника стинта."""
+    """Пишет подсказку в `live_advice`. `session_ref` — метка источника стинта.
+
+    Соединение пишется из ДВУХ потоков: цикла чтения движка (шаблонные и
+    критичные реплики) и воркера LLM (`_compose_async`). `_lock` не даёт им
+    перемежать INSERT/commit на одном sqlite-соединении."""
 
     def __init__(self, conn: sqlite3.Connection, session_ref: str = "") -> None:
         self._conn = conn
         self._session_ref = session_ref
+        self._lock = threading.Lock()
 
     def deliver(self, advice: Advice) -> None:
-        self._conn.execute(
-            "INSERT INTO live_advice (session_ref, event, snapshot, text)"
-            " VALUES (?, ?, ?, ?)",
-            (
-                self._session_ref,
-                advice.event,
-                json.dumps(advice.snapshot, ensure_ascii=False),
-                advice.text,
-            ),
-        )
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO live_advice (session_ref, event, snapshot, text)"
+                " VALUES (?, ?, ?, ?)",
+                (
+                    self._session_ref,
+                    advice.event,
+                    json.dumps(advice.snapshot, ensure_ascii=False),
+                    advice.text,
+                ),
+            )
+            self._conn.commit()
 
 
 def _num(value, digits: int = 1) -> str:

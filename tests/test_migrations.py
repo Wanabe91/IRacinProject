@@ -489,6 +489,6 @@ def test_v5_database_gains_live_advice_table(tmp_path):
 
     conn = db.connect(path)  # повторное подключение мигрирует до текущей
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(live_advice)")}
-    assert {"id", "event", "snapshot", "text", "created_at"} <= cols
+    assert {"id", "session_ref", "event", "snapshot", "text", "created_at"} <= cols
     assert db.schema_version(conn) == db.SCHEMA_VERSION
     conn.close()

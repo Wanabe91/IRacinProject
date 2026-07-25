@@ -107,21 +107,25 @@ class Engine:
     def _run(self) -> None:
         last_push = -1.0
         interval = 1.0 / self.telemetry_hz if self.telemetry_hz > 0 else 0.0
-        for frame in self.source.frames():
-            if self._stop.is_set():
-                break
-            self.state.update(frame)
-            for event in self.detectors.poll(self.state):
-                self._emit_advice(event)
-            if interval <= 0 or frame.session_time - last_push >= interval:
-                self._broadcast(self._telemetry_frame())
-                last_push = frame.session_time
-        # Дождаться незавершённых генераций адвайзера, ЧТОБЫ их подсказки ушли
-        # подписчикам до терминального кадра (иначе последняя реплика теряется).
-        if self._llm_pool is not None:
-            self._llm_pool.shutdown(wait=True)
-        self.finished = True
-        self._broadcast(self._status_frame(phase="finished"))
+        try:
+            for frame in self.source.frames():
+                if self._stop.is_set():
+                    break
+                self.state.update(frame)
+                for event in self.detectors.poll(self.state):
+                    self._emit_advice(event)
+                if interval <= 0 or frame.session_time - last_push >= interval:
+                    self._broadcast(self._telemetry_frame())
+                    last_push = frame.session_time
+        except Exception:  # noqa: BLE001 — источник упал: закрываем стинт, а не виснем
+            log.exception("источник телеметрии упал — закрываю стинт")
+        finally:
+            # Дождаться незавершённых генераций адвайзера, ЧТОБЫ их подсказки ушли
+            # подписчикам до терминального кадра (иначе последняя реплика теряется).
+            if self._llm_pool is not None:
+                self._llm_pool.shutdown(wait=True)
+            self.finished = True
+            self._broadcast(self._status_frame(phase="finished"))
 
     # -- кадры ----------------------------------------------------------
 

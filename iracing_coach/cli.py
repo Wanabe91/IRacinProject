@@ -161,7 +161,13 @@ def cmd_live(args: argparse.Namespace) -> int:
         except ProviderError as exc:
             print(f"провайдер недоступен ({exc}) — иду на шаблонах", file=sys.stderr)
 
-    eng = Engine(src, advisor=advisor)
+    cfg_s = app_settings.load()
+    eng = Engine(
+        src,
+        advisor=advisor,
+        avg_laps=cfg_s.live_fuel_avg_laps,
+        margin_laps=cfg_s.live_fuel_margin_laps,
+    )
     sub = eng.subscribe()
     eng.start()
     while True:

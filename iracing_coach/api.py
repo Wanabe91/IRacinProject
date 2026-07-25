@@ -715,10 +715,13 @@ def _get_live_engine() -> Engine:
                 log.error("live_advice недоступен (схема БД): %s — подсказки не логируются", exc)
                 conn.close()
                 channel = NullChannel()
+            cfg_s = app_settings.load()
             _live = Engine(
                 live_source.IrsdkSource(),
                 channel=channel,
                 advisor=_build_advisor(),
+                avg_laps=cfg_s.live_fuel_avg_laps,
+                margin_laps=cfg_s.live_fuel_margin_laps,
             )
     return _live
 

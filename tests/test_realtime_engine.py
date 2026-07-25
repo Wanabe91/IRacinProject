@@ -146,3 +146,29 @@ def test_emit_advice_after_pool_shutdown_does_not_raise(race_ibt):
     # Не жёстко-критичное событие -> путь адвайзера -> submit в погашенный пул.
     eng._emit_advice(Event("lap_completed", {"last_lap_time": 30.0, "pace_delta": 0.0}))
     # Дошли сюда без RuntimeError — цикл чтения такое переживёт.
+
+
+def test_engine_terminates_when_source_raises(race_ibt):
+    """Источник падает посреди потока (битый .ibt, обрыв I/O живого сима) — цикл
+    чтения обязан всё равно дойти до терминального phase="finished", иначе
+    подписчики висят навсегда, а _live в сервере — мёртвый поток с active: true."""
+    from iracing_coach.realtime.engine import Engine
+
+    class _RaisingSource:
+        def __init__(self, path):
+            self._path = path
+
+        def connected(self):
+            return True
+
+        def frames(self):
+            f = next(source.ReplaySource(self._path, interval_s=0.0).frames())
+            yield f
+            raise RuntimeError("boom")
+
+    eng = Engine(_RaisingSource(race_ibt), telemetry_hz=10.0)
+    sub = eng.subscribe()
+    eng.start()
+    frames = _drain(sub)
+    assert frames[-1]["type"] == "status" and frames[-1]["phase"] == "finished"
+    assert eng.finished is True

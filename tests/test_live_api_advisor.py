@@ -46,3 +46,22 @@ def test_live_engine_gets_advisor_when_provider_configured(tmp_path, monkeypatch
     eng = api._get_live_engine()
     assert eng.advisor is not None
     api.reset_live_engine()
+
+
+def test_live_engine_gets_fuel_settings_from_app_settings(monkeypatch, fake_keyring):
+    from iracing_coach import settings as app_settings
+    from iracing_coach.ai import config as ai_config
+
+    api.reset_live_engine()
+    monkeypatch.setattr(ai_config, "load", lambda *a, **k: None)
+    monkeypatch.setattr(
+        app_settings,
+        "load",
+        lambda *a, **k: app_settings.AppSettings(
+            live_fuel_avg_laps=7, live_fuel_margin_laps=2.5
+        ),
+    )
+    eng = api._get_live_engine()
+    assert eng.state.avg_laps == 7
+    assert eng.detectors.margin_laps == 2.5
+    api.reset_live_engine()
