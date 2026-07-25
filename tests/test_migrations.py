@@ -473,3 +473,22 @@ def test_v5_migration_preserves_manual_turns(tmp_path):
     conn.close()
     assert turn["source"] == "manual"
     assert turn["turn_no"] == 2
+
+
+# -- миграция v5 -> v6 -------------------------------------------------------
+
+
+def test_v5_database_gains_live_advice_table(tmp_path):
+    """v5 → v6: таблица live_advice создаётся, версия доходит до текущей."""
+    path = tmp_path / "v5.db"
+    conn = db.connect(path)  # свежая БД сразу на SCHEMA_VERSION
+    conn.execute("PRAGMA user_version = 5")  # откатываем метку версии на v5
+    conn.execute("DROP TABLE IF EXISTS live_advice")
+    conn.commit()
+    conn.close()
+
+    conn = db.connect(path)  # повторное подключение мигрирует до текущей
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(live_advice)")}
+    assert {"id", "event", "snapshot", "text", "created_at"} <= cols
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    conn.close()

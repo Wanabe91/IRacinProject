@@ -204,6 +204,18 @@ CREATE TABLE IF NOT EXISTS member_profile (
     fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Лог событий-подсказок realtime-стратега для обучения локальной модели: снимок
+-- ситуации (числа стратегии + тип события) → текст подсказки → (позже) исход.
+-- Производная таблица (лог), пилотского в ней нет — миграция её просто создаёт.
+CREATE TABLE IF NOT EXISTS live_advice (
+    id          INTEGER PRIMARY KEY,
+    session_ref TEXT NOT NULL DEFAULT '',
+    event       TEXT NOT NULL,
+    snapshot    TEXT NOT NULL DEFAULT '',
+    text        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_laps_session ON laps(session_id);
 CREATE INDEX IF NOT EXISTS idx_findings_lap ON findings(lap_id);
 CREATE INDEX IF NOT EXISTS idx_turn_metrics_lap ON turn_metrics(lap_id);
@@ -221,7 +233,7 @@ DEFAULT_DB_PATH = Path("data/iracing.db")
 # Поэтому форма схемы пронумерована, номер лежит в самом файле базы
 # (`PRAGMA user_version`), а расхождение — явная ошибка, а не пустой ответ.
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 """Форма схемы, которую ждёт этот код."""
 
 BASELINE_VERSION = 1
@@ -481,11 +493,35 @@ def _add_webdata_tables(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
+# Форма таблицы realtime-лога на версии 6. Снимок скопирован, а не собран из
+# `SCHEMA`, по той же причине, что и предыдущие шаги.
+_LIVE_ADVICE_V6 = """
+CREATE TABLE IF NOT EXISTS live_advice (
+    id          INTEGER PRIMARY KEY,
+    session_ref TEXT NOT NULL DEFAULT '',
+    event       TEXT NOT NULL,
+    snapshot    TEXT NOT NULL DEFAULT '',
+    text        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+
+def _add_live_advice(conn: sqlite3.Connection) -> None:
+    """v5 -> v6: лог подсказок realtime-стратега.
+
+    Новая таблица создаётся штатно (`CREATE TABLE IF NOT EXISTS`), данные не
+    трогаются. Таблица производная — наполнит её движок по ходу стинта.
+    """
+    conn.executescript(_LIVE_ADVICE_V6)
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (2, "разметка поворотов на связку трасса+машина", _turns_to_car_scope),
     (3, "таблицы ИИ-слоя: setups, ai_threads, ai_messages", _add_ai_tables),
     (4, "идентичность пилота на sessions", _add_driver_identity),
     (5, "онлайн-слой: каталоги, профиль, колонки-связки", _add_webdata_tables),
+    (6, "лог подсказок realtime-стратега: live_advice", _add_live_advice),
 )
 """Шаги «до какой версии» -> «что сделать», по возрастанию версии.
 
