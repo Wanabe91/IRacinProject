@@ -1033,9 +1033,19 @@ def auth_status() -> dict:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    """Точка входа: выбор между разбором сессий и живой телеметрией."""
-    return FileResponse(WEB_DIR / "index.html")
+def login_page() -> FileResponse:
+    """Вход — с него открывается сайт. Форма шлёт `POST /api/auth/login`.
+
+    Вход не обязателен: ссылка «без входа» уводит на ту же `/main`, потому что
+    локальный анализ учётки не требует.
+    """
+    return FileResponse(WEB_DIR / "login.html")
+
+
+@app.get("/main")
+def main_page() -> FileResponse:
+    """Развилка после входа: разбор прошлых сессий или живая телеметрия."""
+    return FileResponse(WEB_DIR / "main.html")
 
 
 @app.get("/analysis")

@@ -5,10 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>iRacing Coach</title>
 <!--
-  Точка входа. Отсюда два пути: разбор уже импортированных сессий и живая
-  телеметрия. Realtime-слой (`GET /api/live/status`, `GET /api/live/stream`)
-  уже есть в бэкенде, поэтому карточка живой телеметрии — рабочая ссылка на
-  `/live` (см. web/live.html).
+  Развилка (маршрут `/main`). Отсюда два пути: разбор уже импортированных
+  сессий и живая телеметрия. Realtime-слой (`GET /api/live/status`,
+  `GET /api/live/stream`) уже есть в бэкенде, поэтому карточка живой
+  телеметрии — рабочая ссылка на `/live` (см. web/live.html).
+
+  Сюда приходят двумя способами: после входа на `/` и по ссылке «без входа»
+  оттуда же. Состояния входа страница не показывает вовсе — ни кнопки входа,
+  ни выхода: выход живёт в настройках (`/settings`), а единственное, что
+  учётки требует, — профиль, и его гейтит сервер. Поэтому здесь нет ни Vue,
+  ни запросов, только разметка.
 -->
 <link rel="stylesheet" href="/static/fonts.css">
 <style>
@@ -141,9 +147,24 @@
     animation: rise .9s ease both;
   }
 
+  /* Знак и его отрисовка — те же, что на входе (web/login.html): одна марка на
+     весь сайт, поэтому и геометрия (viewBox 70×46), и порядок прорисовки дуг
+     совпадают. Пропорции держим через height, иначе дуги поплывут. */
   .brand-mark {
-    width: 116px;
-    height: 115px;
+    width: 132px;
+    height: 87px;
+  }
+
+  .brand-mark path {
+    stroke-dasharray: var(--len);
+    stroke-dashoffset: var(--len);
+    animation: draw var(--dur, 2.8s) ease-in-out var(--delay, 0s) forwards;
+  }
+
+  .brand-mark circle {
+    opacity: 0;
+    offset-path: path("M18 44 A26 26 0 0 1 44 18");
+    animation: move-dot var(--dur, 2.8s) ease-in-out var(--delay, 0s) both;
   }
 
   .brand-name {
@@ -226,19 +247,6 @@
     letter-spacing: .3px;
   }
 
-  /* Второй путь для тех, кто без учётки: вход остаётся опцией для
-     онлайн-обогащения, а не обязательным шлюзом к локальному анализу. */
-  .skip-link {
-    font-family: var(--body);
-    font-size: 14px;
-    color: var(--ink-dim);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    animation: rise 1s ease .2s both;
-  }
-  .skip-link:hover,
-  .skip-link:focus-visible { color: var(--ink); }
-
   @keyframes driftA {
     0%   { transform: scale(1.15) translate(0, 0); }
     50%  { transform: scale(1.25) translate(-3%, -2%); }
@@ -262,6 +270,14 @@
     100% { opacity: 1; transform: translateY(0); }
   }
 
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+
+  @keyframes move-dot {
+    0%   { offset-distance: 0%; opacity: 0; }
+    5%   { opacity: 1; }
+    100% { offset-distance: 100%; opacity: 1; }
+  }
+
   /* Узкий экран: карточка в 300px плюс отступы по 40px не влезает в 375px и
      держится только на overflow у .stage. Отдаём ей всю ширину. */
   @media (max-width: 420px) {
@@ -277,9 +293,14 @@
     .sweep,
     .brand,
     .cards,
-    .skip-link {
+    .brand-mark path,
+    .brand-mark circle {
       animation: none;
     }
+    /* Дуги нарисованы через dashoffset: сняв анимацию, знак пришлось бы
+       оставить недорисованным — возвращаем его в конечное состояние. */
+    .brand-mark path { stroke-dashoffset: 0; }
+    .brand-mark circle { offset-distance: 100%; opacity: 1; }
     .sweep { opacity: .25; }
     /* Видео не подчиняется CSS-анимациям — гасим отдельно, иначе для
        просивших меньше движения станет только хуже. */
@@ -319,50 +340,29 @@
     <a class="nav-link" href="/settings">Settings</a>
   </nav>
 
-  <div class="content" id="app">
+  <div class="content">
 
     <div class="brand">
       <!--
         Заглушка на месте логотипа: траектория через поворот с отмеченным
-        апексом — ровно то, что считает анализатор. Свой файл ставится заменой
-        этого <svg> на <img src="/static/logo.png" class="brand-mark" alt="">.
+        апексом — ровно то, что считает анализатор. Копия знака со страницы
+        входа, вплоть до прорисовки дуг: пилот видит его дважды подряд, и
+        разъехавшиеся версии читались бы как две разные марки. Свой файл
+        ставится заменой этого <svg> на <img src="/static/logo.png"
+        class="brand-mark" alt="">.
       -->
-      <svg class="brand-mark" viewBox="0 0 116 115" fill="none" aria-hidden="true">
-        <path d="M92 99A76 76 0 0 0 16 23" stroke="#e8e8e8" stroke-opacity=".35" stroke-width="2"/>
-        <path d="M74 99A58 58 0 0 0 16 41" stroke="#e8e8e8" stroke-opacity=".85" stroke-width="3"/>
-        <path d="M56 99A40 40 0 0 0 16 59" stroke="#e8e8e8" stroke-opacity=".35" stroke-width="2"/>
-        <circle cx="57" cy="58" r="5" fill="#e8e8e8"/>
+      <svg class="brand-mark" viewBox="0 0 70 46" fill="none" aria-hidden="true">
+        <g stroke="#d8d8d8" stroke-width="2.4" stroke-linecap="round">
+          <path d="M8 44 A36 36 0 0 1 44 8"  opacity=".35" style="--len:56.55;--dur:1.8s;--delay:.15s"/>
+          <path d="M18 44 A26 26 0 0 1 44 18"               style="--len:40.84;--dur:2.8s;--delay:.4s"/>
+          <path d="M28 44 A16 16 0 0 1 44 28" opacity=".35" style="--len:25.13;--dur:1.8s;--delay:.15s"/>
+        </g>
+        <circle cx="0" cy="0" r="4" fill="#ff2d2d" style="--dur:2.8s;--delay:.4s"/>
       </svg>
       <div class="brand-name">iRacing Coach</div>
     </div>
 
-    <!-- Гейт входа: пока нет сохранённой учётки — форма; после — карточки. -->
-    <form v-if="!authenticated" class="card" style="width:340px" @submit.prevent="submit">
-      <div class="card-eyebrow"><span>iRacing</span></div>
-      <div class="card-title">Sign in</div>
-      <input v-model="email" type="email" placeholder="email"
-             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
-      <input v-model="password" type="password" placeholder="password"
-             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
-      <input v-model="clientId" type="text" placeholder="client ID"
-             autocomplete="off" required
-             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
-      <input v-model="clientSecret" type="password" placeholder="client secret"
-             autocomplete="off" required
-             style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:var(--ink)">
-      <p class="card-note" style="margin-top:8px">Client ID и Secret — из приложения OAuth2 в личном
-        кабинете iRacing (Account → OAuth2 Applications).</p>
-      <button :disabled="busy" type="submit"
-              style="margin-top:12px;padding:10px 16px;border-radius:8px;cursor:pointer">
-        {{ busy ? '…' : 'Enter' }}
-      </button>
-      <div v-if="error" class="card-note" style="color:#ff8a8a">{{ error }}</div>
-      <a class="skip-link" href="/analysis" style="display:inline-block;margin-top:14px">
-        Открыть анализ без входа &rarr;
-      </a>
-    </form>
-
-    <div v-else class="cards">
+    <div class="cards">
       <a class="card" href="/live">
         <div class="card-eyebrow"><span class="card-dot" style="background:#7bd"></span><span>Live</span></div>
         <div class="card-title">Live Telemetry</div>
@@ -377,34 +377,5 @@
 
   </div>
 </div>
-<script src="/static/vendor/vue.global.prod.js"></script>
-<script>
-  const { createApp } = Vue;
-  createApp({
-    data() { return { authenticated: false, email: '', password: '',
-                      clientId: '', clientSecret: '', busy: false, error: '' }; },
-    async mounted() {
-      const r = await fetch('/api/auth/status');
-      this.authenticated = r.ok && (await r.json()).authenticated;
-    },
-    methods: {
-      async submit() {
-        this.busy = true; this.error = '';
-        try {
-          const r = await fetch('/api/auth/login', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: this.email, password: this.password,
-                                   client_id: this.clientId,
-                                   client_secret: this.clientSecret }),
-          });
-          if (r.ok) { window.location.href = '/analysis'; return; }
-          const body = await r.json().catch(() => ({}));
-          this.error = body.detail || 'вход не удался';
-        } catch (e) { this.error = String(e); }
-        finally { this.busy = false; }
-      },
-    },
-  }).mount('#app');
-</script>
 </body>
 </html>
