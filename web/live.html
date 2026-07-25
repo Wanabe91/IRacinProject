@@ -204,16 +204,18 @@
 
   /* ── инженер ─────────────────────────────────────────────────────── */
 
-  .feed { display: flex; flex-direction: column; gap: 10px; max-height: 340px; overflow-y: auto; }
-  .msg {
-    border-left: 2px solid rgba(255, 45, 45, .5);
-    padding: 9px 0 9px 13px;
-  }
-  .msg .meta {
+  /* Последняя реплика вынесена из ленты: краем глаза читается одна строка,
+     а не список, в котором надо ещё найти свежую. */
+  .call { border-left: 2px solid rgba(255, 45, 45, .6); padding: 2px 0 2px 13px; }
+  .call .text { font-size: 16px; line-height: 1.4; color: #ececec; margin-top: 5px; }
+
+  .feed { display: flex; flex-direction: column; gap: 10px; max-height: 300px; overflow-y: auto; }
+  .msg { border-left: 2px solid rgba(255, 45, 45, .32); padding: 6px 0 6px 13px; }
+  .msg .text { font-size: 13px; line-height: 1.45; margin-top: 4px; color: #c9c9c9; }
+  .call .meta, .msg .meta {
     display: flex; gap: 10px; align-items: baseline;
     font-size: 10px; letter-spacing: 2px; color: #6f6f6f; text-transform: uppercase;
   }
-  .msg .text { font-size: 14px; line-height: 1.45; margin-top: 4px; color: #dcdcdc; }
   .empty { font-size: 13px; color: #6f6f6f; line-height: 1.5; }
 
   @media (max-width: 860px) {
@@ -330,12 +332,21 @@
         топливо впритык. Пока таких не было.
       </div>
 
-      <div class="feed" v-else>
-        <div v-for="a in advice" :key="a.id" class="msg">
-          <div class="meta"><span>{{ eventLabel(a.event) }}</span><span>{{ a.at }}</span></div>
-          <div class="text">{{ a.text }}</div>
+      <template v-else>
+        <div class="call">
+          <div class="meta">
+            <span>{{ eventLabel(advice[0].event) }}</span><span>{{ advice[0].at }}</span>
+          </div>
+          <div class="text">{{ advice[0].text }}</div>
         </div>
-      </div>
+
+        <div class="feed" v-if="advice.length > 1">
+          <div v-for="a in advice.slice(1)" :key="a.id" class="msg">
+            <div class="meta"><span>{{ eventLabel(a.event) }}</span><span>{{ a.at }}</span></div>
+            <div class="text">{{ a.text }}</div>
+          </div>
+        </div>
+      </template>
     </div>
   </div>
 </div>
