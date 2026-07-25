@@ -131,7 +131,7 @@ def _turns_of(conn: sqlite3.Connection, track_id: int, car_id: int) -> list[Turn
 def sessions() -> list[dict]:
     return _rows(
         "SELECT s.id, s.session_type, s.started_at, t.display_name AS track,"
-        " t.id AS track_id, c.screen_name AS car,"
+        " t.id AS track_id, c.screen_name AS car, c.id AS car_id,"
         " COUNT(l.id) AS laps, MIN(CASE WHEN l.is_clean THEN l.lap_time END) AS best"
         " FROM sessions s"
         " JOIN tracks t ON t.id = s.track_id"
@@ -139,6 +139,55 @@ def sessions() -> list[dict]:
         " LEFT JOIN laps l ON l.session_id = s.id"
         " GROUP BY s.id ORDER BY s.started_at DESC, s.id DESC"
     )
+
+
+class ImportRequest(BaseModel):
+    path: str | None = None
+    force_analyse: bool = False
+
+
+@app.post("/api/import")
+def import_telemetry(body: ImportRequest | None = None) -> dict:
+    """Импорт файлов телеметрии (.ibt) из папки телеметрии в базу данных."""
+    from . import ingest
+
+    path_override = body.path if body and body.path else ""
+    if path_override:
+        source = Path(path_override)
+    else:
+        source = app_settings.telemetry_dir()
+
+    if not source.exists():
+        raise HTTPException(
+            400, f"папка телеметрии не найдена: {source}. Проверьте путь в /settings"
+        )
+
+    conn = db.connect(db.DEFAULT_DB_PATH)
+    try:
+        results = (
+            [ingest.import_file(conn, source)]
+            if source.is_file()
+            else ingest.import_directory(conn, source)
+        )
+        imported = [r for r in results if not r.skipped]
+        skipped = [r for r in results if r.skipped]
+
+        stats = None
+        force = body.force_analyse if body else False
+        cfg = app_settings.load()
+        if imported or force or cfg.auto_analyse:
+            stats = ingest.analyse(conn)
+    finally:
+        conn.close()
+
+    return {
+        "ok": True,
+        "imported_files": len(imported),
+        "skipped_files": len(skipped),
+        "laps_imported": sum(r.laps_imported for r in imported),
+        "stats": stats,
+    }
+
 
 
 @app.get("/api/sessions/{session_id}/laps")
@@ -573,8 +622,13 @@ def _engineer_stream(
 
 @app.get("/api/ai/status")
 def ai_status() -> dict:
-    """Настроен ли инженер и чем. Фронт по этому решает, что рисовать."""
-    return _provider_view()
+    """Настроен ли инженер и чем. Фронт по этому решает, что рисовать.
+
+    Сюда же едет дефолтный вопрос: первый ход треда собирается из досье и его,
+    а в истории диалога такой вопрос показывать нечего — он не пилотский. Чтобы
+    фронт мог его отличить, текст отдаётся отсюда, а не дублируется в разметке.
+    """
+    return _provider_view() | {"default_question": engineer.DEFAULT_QUESTION}
 
 
 @app.get("/api/sessions/{session_id}/setup")
@@ -667,6 +721,41 @@ def get_thread(thread_id: int) -> dict:
             )
         ]
     return {"thread": dict(thread), "messages": messages}
+
+
+@app.get("/api/sessions/{session_id}/threads")
+def list_session_threads(session_id: int) -> list[dict]:
+    """Список тредов ИИ-инженера для конкретной сессии."""
+    with _conn() as conn:
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT t.id, t.session_id, t.provider, t.model, t.created_at,"
+                " (SELECT COUNT(*) FROM ai_messages m WHERE m.thread_id = t.id) AS message_count"
+                " FROM ai_threads t WHERE t.session_id = ? ORDER BY t.id DESC",
+                (session_id,),
+            )
+        ]
+
+
+@app.get("/api/tracks/{track_id}/cars/{car_id}/threads")
+def list_track_car_threads(track_id: int, car_id: int) -> list[dict]:
+    """Все треды диалогов с ИИ-инженером по машине и трассе (сортировка/история)."""
+    with _conn() as conn:
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT t.id, t.session_id, t.provider, t.model, t.created_at,"
+                " s.started_at, s.session_type,"
+                " (SELECT COUNT(*) FROM ai_messages m WHERE m.thread_id = t.id) AS message_count"
+                " FROM ai_threads t"
+                " JOIN sessions s ON s.id = t.session_id"
+                " WHERE s.track_id = ? AND s.car_id = ?"
+                " ORDER BY t.id DESC",
+                (track_id, car_id),
+            )
+        ]
+
 
 
 # -- живая телеметрия (realtime) ---------------------------------------------

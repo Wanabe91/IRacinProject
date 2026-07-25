@@ -141,3 +141,88 @@ def test_delete_foreign_note_is_404(api_db):
     with pytest.raises(api.HTTPException) as exc:
         api.delete_turn_note(turn["track_id"], turn["car_id"], other_no, created["id"])
     assert exc.value.status_code == 404
+
+
+def test_import_telemetry_endpoint_success(tmp_path, monkeypatch):
+    db_path = tmp_path / "import_test.db"
+    monkeypatch.setattr(db, "DEFAULT_DB_PATH", db_path)
+    telem_dir = tmp_path / "telemetry"
+    telem_dir.mkdir()
+    build_ibt(telem_dir / "session.ibt", synth_session())
+
+    res = api.import_telemetry(api.ImportRequest(path=str(telem_dir)))
+    assert res["ok"] is True
+    assert res["imported_files"] == 1
+    assert res["laps_imported"] > 0
+    assert res["stats"] is not None
+
+
+def test_import_telemetry_endpoint_missing_dir(tmp_path, monkeypatch):
+    db_path = tmp_path / "import_test.db"
+    monkeypatch.setattr(db, "DEFAULT_DB_PATH", db_path)
+    with pytest.raises(api.HTTPException) as exc:
+        api.import_telemetry(api.ImportRequest(path=str(tmp_path / "nonexistent")))
+    assert exc.value.status_code == 400
+
+
+def test_list_session_and_track_car_threads(api_db):
+    from iracing_coach.ai import store
+    conn = db.connect(api_db, ensure_schema=False)
+    session = conn.execute("SELECT id, track_id, car_id FROM sessions LIMIT 1").fetchone()
+    thread_id = store.create_thread(conn, session["id"], "openai_compat", "test-model", {"test": True})
+    store.save_messages(conn, thread_id, [api.Message(role="assistant", text="Привет!")])
+    conn.close()
+
+    s_threads = api.list_session_threads(session["id"])
+    assert len(s_threads) == 1
+    assert s_threads[0]["id"] == thread_id
+    assert s_threads[0]["message_count"] == 1
+
+    tc_threads = api.list_track_car_threads(session["track_id"], session["car_id"])
+    assert len(tc_threads) == 1
+    assert tc_threads[0]["id"] == thread_id
+
+
+def test_sessions_carry_track_and_car_ids(api_db):
+    """Список сессий отдаёт обе половины связки трасса+машина.
+
+    По ней `analysis.html` берёт историю чатов инженера
+    (`/api/tracks/{track}/cars/{car}/threads`). Без `car_id` условие в
+    `loadEngineerContext` не срабатывает и список молча падает на запасной путь
+    «треды этой сессии» — кросс-сессионная история не показывается вовсе, а
+    каждый пункт подписан «Эта сессия».
+    """
+    rows = api.sessions()
+    assert rows
+    for row in rows:
+        assert row["track_id"] is not None
+        assert row["car_id"] is not None
+
+
+def test_ai_status_exposes_default_question():
+    """Дефолтный вопрос отдаётся фронту, а не дублируется в разметке.
+
+    `analysis.html` прячет из истории треда первый автосгенерированный вопрос,
+    сравнивая его с дефолтом. Дефолт живёт в `engineer.DEFAULT_QUESTION`, и
+    единственный способ узнать его в браузере — эта ручка: копия в JS разъедется
+    с питоновской при первой же правке текста.
+    """
+    from iracing_coach.ai import engineer
+
+    assert api.ai_status()["default_question"] == engineer.DEFAULT_QUESTION
+
+
+def test_analysis_page_does_not_use_python_only_names():
+    """Разметка не должна ссылаться на питоновские константы.
+
+    `DEFAULT_QUESTION` — имя из `ai/engineer.py`; в браузере его нет, и обращение
+    к нему валит `loadThread` с `ReferenceError`. Ошибка ловится общим `catch`
+    и выглядит как «не удалось загрузить чат», то есть как сбой сети, а не как
+    опечатка в скрипте.
+    """
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[1] / "web" / "analysis.html").read_text("utf-8")
+    assert "DEFAULT_QUESTION" not in page
+
+

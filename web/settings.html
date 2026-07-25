@@ -125,6 +125,12 @@
     margin: 0 auto;
   }
 
+  .grid-col {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
   .card {
     border-radius: 14px;
     background: linear-gradient(135deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .015));
@@ -134,7 +140,7 @@
     flex-direction: column;
     gap: 16px;
   }
-  .card.span { grid-column: 1 / -1; }
+  .card.span, .grid-full { grid-column: 1 / -1; }
   .card.future {
     background: linear-gradient(135deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
     border: 1px dashed rgba(255, 255, 255, .16);
@@ -234,131 +240,137 @@
 
   <div class="grid" v-if="loaded">
 
-    <!-- IRACING CONNECTION -->
-    <div class="card">
-      <div class="card-head">
-        <span class="card-dot" :class="auth.online ? 'accent' : 'muted'"></span>
-        <span class="card-title">iRacing</span>
-      </div>
-
-      <div class="pill" :class="auth.authenticated ? (auth.online ? 'ok' : 'bad') : 'neutral'">
-        <span class="led"></span>
-        <span v-if="auth.authenticated">Вошёл как {{ auth.email }} · {{ auth.online ? 'online' : 'offline' }}</span>
-        <span v-else>Не выполнен вход</span>
-      </div>
-
-      <span class="hint" v-if="auth.authenticated">Client ID: {{ auth.client_id }}</span>
-      <span class="hint" v-if="auth.last_sync">Последняя синхронизация: {{ auth.last_sync }}</span>
-
-      <div class="row">
-        <button class="mini-btn" :disabled="syncing" @click="doSync">
-          {{ syncing ? '…' : 'Синхронизировать' }}
-        </button>
-        <button class="mini-btn" @click="doLogout">Выйти</button>
-      </div>
-      <span class="hint" v-if="syncMsg">{{ syncMsg }}</span>
-    </div>
-
-    <!-- AI PROVIDER -->
-    <div class="card">
-      <div class="card-head">
-        <span class="card-dot accent"></span>
-        <span class="card-title">AI Provider</span>
-      </div>
-
-      <div class="field">
-        <label>Provider</label>
-        <select v-model="provider.kind">
-          <option value="anthropic">Anthropic (Claude)</option>
-          <option value="openai_compat">OpenAI-compatible / local</option>
-        </select>
-      </div>
-
-      <div class="field">
-        <label>Model</label>
-        <input type="text" v-model="provider.model"
-               :placeholder="provider.kind === 'anthropic' ? 'claude-sonnet-5' : 'llama-3.3-70b'">
-      </div>
-
-      <div class="field" v-if="provider.kind === 'openai_compat'">
-        <label>Endpoint URL</label>
-        <input type="text" v-model="provider.base_url" placeholder="http://localhost:11434/v1">
-      </div>
-
-      <div class="field">
-        <label>API Key</label>
-        <div class="row">
-          <input class="grow" :type="showKey ? 'text' : 'password'" v-model="provider.api_key"
-                 placeholder="Enter to set/replace — leave blank to keep current" autocomplete="off">
-          <button class="mini-btn" @click="showKey = !showKey">{{ showKey ? 'Hide' : 'Show' }}</button>
+    <!-- LEFT COLUMN -->
+    <div class="grid-col">
+      <!-- IRACING CONNECTION -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-dot" :class="auth.online ? 'accent' : 'muted'"></span>
+          <span class="card-title">iRacing</span>
         </div>
-        <span class="hint">Stored in the OS credential store, never written to a file in this project.</span>
+
+        <div class="pill" :class="auth.authenticated ? (auth.online ? 'ok' : 'bad') : 'neutral'">
+          <span class="led"></span>
+          <span v-if="auth.authenticated">Вошёл как {{ auth.email }} · {{ auth.online ? 'online' : 'offline' }}</span>
+          <span v-else>Не выполнен вход</span>
+        </div>
+
+        <span class="hint" v-if="auth.authenticated">Client ID: {{ auth.client_id }}</span>
+        <span class="hint" v-if="auth.last_sync">Последняя синхронизация: {{ auth.last_sync }}</span>
+
+        <div class="row">
+          <button class="mini-btn" :disabled="syncing" @click="doSync">
+            {{ syncing ? '…' : 'Синхронизировать' }}
+          </button>
+          <button class="mini-btn" @click="doLogout">Выйти</button>
+        </div>
+        <span class="hint" v-if="syncMsg">{{ syncMsg }}</span>
       </div>
 
-      <div class="field">
-        <label>Max tool rounds</label>
-        <input type="number" min="1" max="20" v-model.number="provider.max_tool_rounds">
-      </div>
+      <!-- FILE PATHS -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-dot"></span>
+          <span class="card-title">File Paths</span>
+        </div>
 
-      <div class="pill" :class="provider.key_present ? 'ok' : 'neutral'">
-        <span class="led"></span>
-        <span v-if="provider.key_present">Key stored</span>
-        <span v-else>No key stored — enter one above and save</span>
-      </div>
-      <div class="pill bad" v-if="provider.error">
-        <span class="led"></span>
-        <span>ai.toml problem: {{ provider.error }}</span>
-      </div>
+        <div class="field">
+          <label>Telemetry (.ibt) folder</label>
+          <div class="row">
+            <input class="grow" type="text" v-model="app.telemetry_dir"
+                   :placeholder="telemetryDefault" @blur="checkTelemetry">
+            <button class="mini-btn" @click="checkTelemetry">Check</button>
+          </div>
+          <span class="hint">Used by <b style="color:#b0b0b0">iracing-coach import</b> when run without a path.</span>
+        </div>
 
-      <div class="row">
-        <button class="mini-btn" :disabled="testStatus === 'testing'" @click="testProvider">
-          {{ testStatus === 'testing' ? 'Testing…' : 'Test connection' }}
-        </button>
-        <button class="mini-btn" v-if="provider.key_present" @click="clearKey">Clear stored key</button>
-      </div>
-      <div class="pill" :class="testStatus === 'ok' ? 'ok' : 'bad'" v-if="testStatus === 'ok' || testStatus === 'bad'">
-        <span class="led"></span>
-        <span v-if="testStatus === 'ok'">Provider reachable</span>
-        <span v-else>{{ testError }}</span>
+        <div class="field">
+          <label>Setups folder</label>
+          <input type="text" v-model="app.setups_dir" placeholder="…/Documents/iRacing/setups">
+        </div>
+
+        <div class="field">
+          <label>iRacing install folder</label>
+          <input type="text" v-model="app.iracing_install" placeholder="C:\Program Files (x86)\iRacing">
+        </div>
+
+        <div class="pill" :class="telemetry_valid.exists ? 'ok' : 'bad'">
+          <span class="led"></span>
+          <span v-if="telemetry_valid.exists">Path valid — {{ telemetry_valid.ibt_count }} .ibt file(s) detected</span>
+          <span v-else>Folder not found — check the path</span>
+        </div>
       </div>
     </div>
 
-    <!-- FILE PATHS -->
-    <div class="card">
-      <div class="card-head">
-        <span class="card-dot"></span>
-        <span class="card-title">File Paths</span>
-      </div>
-
-      <div class="field">
-        <label>Telemetry (.ibt) folder</label>
-        <div class="row">
-          <input class="grow" type="text" v-model="app.telemetry_dir"
-                 :placeholder="telemetryDefault" @blur="checkTelemetry">
-          <button class="mini-btn" @click="checkTelemetry">Check</button>
+    <!-- RIGHT COLUMN -->
+    <div class="grid-col">
+      <!-- AI PROVIDER -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-dot accent"></span>
+          <span class="card-title">AI Provider</span>
         </div>
-        <span class="hint">Used by <b style="color:#b0b0b0">iracing-coach import</b> when run without a path.</span>
-      </div>
 
-      <div class="field">
-        <label>Setups folder</label>
-        <input type="text" v-model="app.setups_dir" placeholder="…/Documents/iRacing/setups">
-      </div>
+        <div class="field">
+          <label>Provider</label>
+          <select v-model="provider.kind">
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="openai_compat">OpenAI-compatible / local</option>
+          </select>
+        </div>
 
-      <div class="field">
-        <label>iRacing install folder</label>
-        <input type="text" v-model="app.iracing_install" placeholder="C:\Program Files (x86)\iRacing">
-      </div>
+        <div class="field">
+          <label>Model</label>
+          <input type="text" v-model="provider.model"
+                 :placeholder="provider.kind === 'anthropic' ? 'claude-sonnet-5' : 'llama-3.3-70b'">
+        </div>
 
-      <div class="pill" :class="telemetry_valid.exists ? 'ok' : 'bad'">
-        <span class="led"></span>
-        <span v-if="telemetry_valid.exists">Path valid — {{ telemetry_valid.ibt_count }} .ibt file(s) detected</span>
-        <span v-else>Folder not found — check the path</span>
+        <div class="field" v-if="provider.kind === 'openai_compat'">
+          <label>Endpoint URL</label>
+          <input type="text" v-model="provider.base_url" placeholder="http://localhost:11434/v1">
+        </div>
+
+        <div class="field">
+          <label>API Key</label>
+          <div class="row">
+            <input class="grow" :type="showKey ? 'text' : 'password'" v-model="provider.api_key"
+                   placeholder="Enter to set/replace — leave blank to keep current" autocomplete="off">
+            <button class="mini-btn" @click="showKey = !showKey">{{ showKey ? 'Hide' : 'Show' }}</button>
+          </div>
+          <span class="hint">Stored in the OS credential store, never written to a file in this project.</span>
+        </div>
+
+        <div class="field">
+          <label>Max tool rounds</label>
+          <input type="number" min="1" max="20" v-model.number="provider.max_tool_rounds">
+        </div>
+
+        <div class="pill" :class="provider.key_present ? 'ok' : 'neutral'">
+          <span class="led"></span>
+          <span v-if="provider.key_present">Key stored</span>
+          <span v-else>No key stored — enter one above and save</span>
+        </div>
+        <div class="pill bad" v-if="provider.error">
+          <span class="led"></span>
+          <span>ai.toml problem: {{ provider.error }}</span>
+        </div>
+
+        <div class="row">
+          <button class="mini-btn" :disabled="testStatus === 'testing'" @click="testProvider">
+            {{ testStatus === 'testing' ? 'Testing…' : 'Test connection' }}
+          </button>
+          <button class="mini-btn" v-if="provider.key_present" @click="clearKey">Clear stored key</button>
+        </div>
+        <div class="pill" :class="testStatus === 'ok' ? 'ok' : 'bad'" v-if="testStatus === 'ok' || testStatus === 'bad'">
+          <span class="led"></span>
+          <span v-if="testStatus === 'ok'">Provider reachable</span>
+          <span v-else>{{ testError }}</span>
+        </div>
       </div>
     </div>
 
     <!-- PREFERENCES (бывший Future Settings) -->
-    <div class="card span future">
+    <div class="card span grid-full future">
       <div class="card-head">
         <span class="card-dot muted"></span>
         <span class="card-title">Preferences</span>

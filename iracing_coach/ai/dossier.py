@@ -26,6 +26,7 @@ def build(facts: SessionFacts) -> dict:
         "dampers": facts.dampers(),
         "balance": facts.balance(),
         "notes": facts.notes(),
+        "past_summaries": facts.past_engineer_summaries(),
     }
 
 
@@ -90,6 +91,17 @@ def _render_notes(notes: list[dict]) -> str:
     return "\n".join(f"  поворот {n['turn_no']}: {n['note']}" for n in notes)
 
 
+def _render_past_summaries(summaries: list[dict]) -> str:
+    if not summaries:
+        return "  нет предыдущих разборов для этой машины и трассы"
+    lines = []
+    for s in summaries:
+        lines.append(
+            f"  Сессия {s['session_id']} ({s['session_type']} {s['started_at']}):\n    {s['summary']}"
+        )
+    return "\n".join(lines)
+
+
 def render(dossier: dict) -> str:
     """Досье в текст промпта. Порядок и формат фиксированы."""
     return "\n\n".join([
@@ -101,4 +113,6 @@ def render(dossier: dict) -> str:
         "## Амортизаторы и клиренс\n" + _render_corners(dossier["dampers"]),
         "## Баланс\n" + _render_balance(dossier["balance"]),
         "## Заметки пилота\n" + _render_notes(dossier["notes"]),
+        "## Прошлые разборы (эта трасса и машина)\n" + _render_past_summaries(dossier.get("past_summaries", [])),
     ])
+

@@ -358,3 +358,33 @@ class SessionFacts:
                 delta = _round(here["value"] - there["value"], 3)
             changes.append({"path": path, "this": here_raw, "other": there_raw, "delta": delta})
         return {"other_session_id": other_session_id, "changes": changes}
+
+    def past_engineer_summaries(self) -> list[dict]:
+        """Разборы прошлых сессий той же машины и трассы."""
+        rows = self._conn.execute(
+            "SELECT s.id AS session_id, s.started_at, s.session_type, t.id AS thread_id"
+            " FROM sessions s"
+            " JOIN ai_threads t ON t.session_id = s.id"
+            " WHERE s.track_id = ? AND s.car_id = ? AND s.id != ?"
+            " ORDER BY s.started_at DESC, t.id DESC LIMIT 5",
+            (self.track_id, self.car_id, self.session_id),
+        ).fetchall()
+
+        summaries = []
+        for r in rows:
+            msg = self._conn.execute(
+                "SELECT content FROM ai_messages WHERE thread_id = ? AND role = 'assistant'"
+                " AND content != '' ORDER BY id DESC LIMIT 1",
+                (r["thread_id"],),
+            ).fetchone()
+            if msg and msg["content"].strip():
+                text = msg["content"].strip()
+                snippet = text[:300] + "…" if len(text) > 300 else text
+                summaries.append({
+                    "session_id": r["session_id"],
+                    "started_at": r["started_at"],
+                    "session_type": r["session_type"],
+                    "summary": snippet,
+                })
+        return summaries
+

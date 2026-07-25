@@ -43,7 +43,28 @@
     --edge: rgba(255,255,255,.09);
   }
 
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  /* Кастомный тонкий тёмный скроллбар для всех блоков */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, .2);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, .14);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 45, 45, .4);
+  }
+
+  * {
+    margin: 0; padding: 0; box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, .14) rgba(0, 0, 0, .2);
+  }
 
   body {
     width: 100%;
@@ -147,6 +168,42 @@
   /* Названия трасс длинные, поэтому селектору дана своя ширина — но зажатая
      контейнером, иначе на узком экране он распирает страницу. */
   #sessions { width: 380px; max-width: 100%; }
+
+  .import-btn {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 7px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    background: rgba(255, 255, 255, .05);
+    border: 1px solid rgba(255, 255, 255, .14);
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: all .15s ease;
+  }
+
+  .import-btn:hover:not(:disabled) {
+    background: rgba(255, 45, 45, .14);
+    border-color: rgba(255, 45, 45, .4);
+    color: #ff7a7a;
+  }
+
+  .import-btn:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+  }
+
+  .import-status {
+    font-size: 12px;
+    color: var(--good);
+    white-space: nowrap;
+  }
 
   /* ---------- выбор круга ---------- */
 
@@ -499,11 +556,94 @@
 
   /* pre-wrap: текст модели приходит фрагментами и несёт свои переносы строк. */
   .eng-answer {
-    white-space: pre-wrap;
-    line-height: 1.5;
+    line-height: 1.6;
     font-size: 14px;
     color: var(--ink-2);
     min-height: 22px;
+  }
+
+  .eng-answer .md-p { margin-bottom: 8px; }
+  .eng-answer .md-p:last-child { margin-bottom: 0; }
+  .eng-answer .md-h1, .eng-answer .md-h2, .eng-answer .md-h3 {
+    font-family: var(--display);
+    font-weight: 700;
+    color: #fff;
+    margin: 12px 0 6px 0;
+    letter-spacing: 0.5px;
+  }
+  .eng-answer .md-h1 { font-size: 16px; border-bottom: 1px solid var(--edge); padding-bottom: 4px; }
+  .eng-answer .md-h2 { font-size: 15px; color: #ff7a7a; }
+  .eng-answer .md-h3 { font-size: 14px; color: #cfcfcf; }
+  .eng-answer .md-ul, .eng-answer .md-ol { margin: 6px 0 10px 18px; padding-left: 4px; }
+  .eng-answer .md-li, .eng-answer .md-li-num { margin-bottom: 4px; }
+  .eng-answer .md-inline-code {
+    background: rgba(255, 255, 255, .08);
+    border: 1px solid rgba(255, 255, 255, .15);
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-family: monospace;
+    font-size: 13px;
+    color: #ff7a7a;
+  }
+  .eng-answer .md-codeblock {
+    background: rgba(0, 0, 0, .4);
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 8px 0;
+    overflow-x: auto;
+    font-family: monospace;
+    font-size: 13px;
+    color: #e8e8e8;
+  }
+  .eng-answer .md-quote {
+    border-left: 3px solid var(--accent);
+    background: rgba(255, 45, 45, .05);
+    padding: 6px 12px;
+    margin: 8px 0;
+    font-style: italic;
+    color: var(--ink-3);
+  }
+  .eng-answer strong { color: #fff; font-weight: 700; }
+  .eng-answer em { color: #cfcfcf; font-style: italic; }
+
+  .eng-answer .md-table-wrap {
+    overflow-x: auto;
+    margin: 10px 0;
+    border-radius: 8px;
+    border: 1px solid var(--edge);
+  }
+
+  .eng-answer .md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    text-align: left;
+  }
+
+  .eng-answer .md-table th {
+    background: rgba(255, 255, 255, .06);
+    color: var(--ink);
+    font-family: var(--display);
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, .12);
+  }
+
+  .eng-answer .md-table td {
+    padding: 7px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, .05);
+    color: var(--ink-2);
+  }
+
+  .eng-answer .md-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .eng-answer .md-table tr:nth-child(even) {
+    background: rgba(255, 255, 255, .015);
   }
 
   .eng-answer.streaming::after {
@@ -519,17 +659,134 @@
   .eng-note { font-size: 13px; color: var(--muted); line-height: 1.4; }
   .eng-note a { color: #ff7a7a; }
 
-  .eng-setup {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 3px 12px;
-    max-height: 340px;
-    overflow-y: auto;
-    font-size: 12px;
+  .eng-activity-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(255, 45, 45, .08);
+    border: 1px solid rgba(255, 45, 45, .25);
   }
 
-  .eng-setup-key { color: #a8a8a8; }
-  .eng-setup-val { color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .eng-activity-text {
+    font-family: var(--display);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent-soft);
+    letter-spacing: .5px;
+  }
+
+  .eng-thinking-pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(255, 45, 45, .8);
+    animation: eng-pulse 1.2s ease-in-out infinite;
+    flex-shrink: 0;
+  }
+
+  @keyframes eng-pulse {
+    0%, 100% { transform: scale(0.8); opacity: 0.5; }
+    50% { transform: scale(1.3); opacity: 1; }
+  }
+
+  .thread-select {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--ink-2);
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 6px;
+    padding: 5px 8px;
+    cursor: pointer;
+    max-width: 220px;
+  }
+
+  .setup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .setup-search {
+    font-family: var(--body);
+    font-size: 12px;
+    color: var(--ink-2);
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: 6px;
+    padding: 3px 8px;
+    width: 130px;
+    transition: all .15s ease;
+  }
+
+  .setup-search:focus {
+    outline: none;
+    border-color: rgba(255, 45, 45, .4);
+    background: rgba(255, 255, 255, .07);
+  }
+
+  .eng-setup {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 380px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .setup-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .setup-group-title {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    padding: 2px 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, .08);
+    margin-bottom: 3px;
+  }
+
+  .setup-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 3px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    transition: background .15s ease;
+  }
+
+  .setup-row:hover {
+    background: rgba(255, 255, 255, .04);
+  }
+
+  .setup-key {
+    color: #a8a8a8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-right: 8px;
+  }
+
+  .setup-val {
+    color: #fff;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
 
   .eng-ask { display: flex; gap: 8px; margin-top: 12px; }
 
@@ -575,6 +832,17 @@
           {{ s.track }} — {{ s.car }} — {{ s.session_type }} ({{ s.laps }})
         </option>
       </select>
+      <button
+        type="button"
+        class="import-btn"
+        :disabled="importing"
+        @click="runImport"
+        title="Импортировать файлы телеметрии (.ibt) из папки телеметрии в базу данных"
+      >
+        <span v-if="importing">Импорт...</span>
+        <span v-else>↻ Импорт DB</span>
+      </button>
+      <span v-if="importStatus" class="import-status">{{ importStatus }}</span>
     </div>
     <div class="stats">
       <div class="stat">
@@ -802,12 +1070,29 @@
     <div v-if="engineerOpen" class="eng-body">
       <div class="eng-grid">
         <div>
-          <div class="panel-title" style="margin-bottom:8px">Setup</div>
+          <div class="setup-header">
+            <div class="panel-title">
+              Setup <span v-if="setup.length" class="panel-note">({{ filteredSetup.length }})</span>
+            </div>
+            <input
+              v-if="setup.length"
+              v-model="setupQuery"
+              type="text"
+              class="setup-search"
+              placeholder="Поиск по сетапу…"
+            >
+          </div>
           <div v-if="setup.length" class="eng-setup">
-            <template v-for="p in setup" :key="p.path">
-              <span class="eng-setup-key">{{ p.path }}</span>
-              <span class="eng-setup-val">{{ p.raw }}</span>
-            </template>
+            <div v-for="(group, category) in groupedSetup" :key="category" class="setup-group">
+              <div class="setup-group-title">{{ category }}</div>
+              <div v-for="p in group" :key="p.path" class="setup-row">
+                <span class="setup-key" :title="p.path">{{ p.shortKey }}</span>
+                <span class="setup-val">{{ p.raw }}</span>
+              </div>
+            </div>
+            <div v-if="!filteredSetup.length" class="eng-note" style="padding:10px 0">
+              Ничего не найдено по запросу «{{ setupQuery }}».
+            </div>
           </div>
           <div v-else class="eng-note">
             Сетап не считан из <code>.ibt</code>. Запусти <code>iracing-coach reparse</code>.
@@ -828,11 +1113,28 @@
               <button type="button" class="eng-btn" :disabled="engineerBusy" @click="runEngineer">
                 {{ threadId ? 'Пересобрать' : 'Разобрать' }}
               </button>
+              <select
+                v-if="trackThreads.length"
+                v-model="selectedThreadId"
+                class="thread-select"
+                aria-label="История чатов"
+                @change="switchThread"
+              >
+                <option v-for="t in trackThreads" :key="t.id" :value="t.id">
+                  {{ threadLabel(t) }}
+                </option>
+              </select>
               <span class="panel-note">{{ aiStatus.kind }} · {{ aiStatus.model }}</span>
             </div>
 
-            <div class="eng-activity">{{ toolActivity }}</div>
-            <div class="eng-answer" :class="{ streaming: engineerRunning }">{{ engineerText }}</div>
+            <div v-if="engineerRunning || loadingThread || toolActivity" class="eng-activity-bar">
+              <span class="eng-thinking-pulse"></span>
+              <span class="eng-activity-text">
+                {{ loadingThread ? 'Загрузка истории диалога…' : (toolActivity || 'Инженер размышляет над решением…') }}
+              </span>
+            </div>
+
+            <div class="eng-answer" :class="{ streaming: engineerRunning }" v-html="renderedEngineerText"></div>
             <div v-if="engineerError" class="eng-err">{{ engineerError }}</div>
 
             <div v-if="threadId" class="eng-ask">
@@ -879,6 +1181,17 @@ async function get(url) {
   return body;
 }
 
+async function post(url, data) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status, body?.detail ?? response.statusText);
+  return body;
+}
+
 // 404 — данных законно нет (нет эталона, нет чистых кругов для идеала). Всё
 // остальное — поломка, и показывать её как пустоту нельзя.
 const optional = (request) =>
@@ -894,6 +1207,8 @@ createApp({
     const laps = ref([]);
     const lapId = ref(null);
     const idealScope = ref("all");
+    const importing = ref(false);
+    const importStatus = ref("");
 
     const detail = ref(null);
     const comparison = ref(null);
@@ -946,6 +1261,41 @@ createApp({
 
     // ---------- загрузка ----------
 
+    async function reloadSessions() {
+      const currentId = sessionId.value;
+      sessions.value = (await get("/api/sessions")) || [];
+      if (sessions.value.length) {
+        if (!sessions.value.some((s) => s.id === currentId)) {
+          sessionId.value = sessions.value[0].id;
+        }
+      } else {
+        sessionId.value = null;
+      }
+    }
+
+    async function runImport() {
+      if (importing.value) return;
+      importing.value = true;
+      importStatus.value = "";
+      try {
+        const res = await post("/api/import");
+        await reloadSessions();
+        if (res.imported_files > 0) {
+          importStatus.value = `Импортировано: ${res.imported_files} (кругов: ${res.laps_imported})`;
+        } else {
+          importStatus.value = `Новых файлов не найдено (${res.skipped_files} пропущено)`;
+        }
+        setTimeout(() => {
+          if (importStatus.value) importStatus.value = "";
+        }, 5000);
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.message : String(err?.message ?? err);
+        error.value = `Ошибка импорта: ${msg}`;
+      } finally {
+        importing.value = false;
+      }
+    }
+
     onMounted(async () => {
       // /api/auth/status всегда отвечает 200 (см. api.py), но статус входа —
       // не критичные данные дашборда: сбой здесь ловим сами и не даём ему
@@ -957,8 +1307,7 @@ createApp({
         authStatus.value = { authenticated: false, online: false };
       }
 
-      sessions.value = (await get("/api/sessions")) || [];
-      if (sessions.value.length) sessionId.value = sessions.value[0].id;
+      await reloadSessions();
     });
 
     watch(sessionId, async (id) => {
@@ -1013,21 +1362,105 @@ createApp({
     const engineerError = ref("");
     const askText = ref("");
 
+    const trackThreads = ref([]);
+    const selectedThreadId = ref(null);
+    const loadingThread = ref(false);
+
     // Тот же приём, что и с кругами: номер запроса растёт при смене сессии и на
     // каждом запуске, и кадры устаревшего треда отбрасываются.
     let engSeq = 0;
 
-    const engineerBusy = computed(() => engineerRunning.value || aiStatus.value == null);
+    const engineerBusy = computed(() => engineerRunning.value || aiStatus.value == null || loadingThread.value);
 
     async function loadEngineerContext() {
       const id = sessionId.value;
       if (id == null) return;
-      const [status, setupResp] = await Promise.all([
-        get("/api/ai/status"),
-        get(`/api/sessions/${id}/setup`),
-      ]);
-      aiStatus.value = status;
-      setup.value = setupResp.setup || [];
+      loadingThread.value = true;
+      try {
+        const [status, setupResp] = await Promise.all([
+          get("/api/ai/status"),
+          get(`/api/sessions/${id}/setup`),
+        ]);
+        aiStatus.value = status;
+        setup.value = setupResp.setup || [];
+
+        const s = session.value;
+        let threads = [];
+        if (s && s.track_id && s.car_id) {
+          threads = (await optional(get(`/api/tracks/${s.track_id}/cars/${s.car_id}/threads`))) || [];
+        } else {
+          threads = (await optional(get(`/api/sessions/${id}/threads`))) || [];
+        }
+        trackThreads.value = threads;
+
+        const sessionThread = threads.find((t) => t.session_id === id);
+        const targetThread = sessionThread || (threads.length ? threads[0] : null);
+
+        if (targetThread) {
+          await loadThread(targetThread.id);
+        } else {
+          threadId.value = null;
+          selectedThreadId.value = null;
+          engineerText.value = "";
+        }
+      } finally {
+        loadingThread.value = false;
+      }
+    }
+
+    async function loadThread(tid) {
+      if (!tid) return;
+      loadingThread.value = true;
+      try {
+        const data = await get(`/api/threads/${tid}`);
+        threadId.value = tid;
+        selectedThreadId.value = tid;
+
+        // Дефолтный вопрос первого хода — не пилотский, в истории его не место.
+        // Текст берём из /api/ai/status: копия в разметке разъедется с
+        // питоновской константой при первой же правке.
+        const seedQuestion = aiStatus.value?.default_question || "";
+        const textParts = [];
+        for (const m of data.messages || []) {
+          if (m.role === "user" && m.content) {
+            let userQ = m.content;
+            if (userQ.includes("---\n")) {
+              userQ = userQ.split("---\n").pop().trim();
+            }
+            if (userQ && !userQ.startsWith("# Досье") && userQ !== seedQuestion) {
+              textParts.push(`> **Вопрос:** ${userQ}`);
+            }
+          } else if (m.role === "assistant" && m.content) {
+            textParts.push(m.content);
+          }
+        }
+        engineerText.value = textParts.join("\n\n");
+      } catch (err) {
+        engineerError.value = `Не удалось загрузить чат: ${err.message}`;
+      } finally {
+        loadingThread.value = false;
+      }
+    }
+
+    async function switchThread() {
+      if (selectedThreadId.value) {
+        await loadThread(selectedThreadId.value);
+      }
+    }
+
+    // Подпись чата в списке. Одна сессия за вечер набирает несколько тредов,
+    // поэтому «сессия + дата» их не различает — пункты выходят одинаковыми.
+    // Различают время и объём; номер треда идёт первым как единственное
+    // заведомо уникальное поле (два пустых треда бывают и в одну минуту).
+    // `created_at` пишется в UTC (`datetime('now')`) — показываем по местным.
+    function threadLabel(t) {
+      const who = t.session_id === sessionId.value ? "Эта сессия" : `Сессия #${t.session_id}`;
+      const at = t.created_at ? new Date(`${t.created_at.replace(" ", "T")}Z`) : null;
+      const stamp = at && !isNaN(at)
+        ? ` · ${at.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`
+        : "";
+      const size = t.message_count ? ` · ${t.message_count} сообщ.` : "";
+      return `#${t.id} · ${who}${stamp}${size}`;
     }
 
     function toggleEngineer() {
@@ -1046,6 +1479,7 @@ createApp({
       engineerRunning.value = false;
       aiStatus.value = null;
       setup.value = [];
+      setupQuery.value = "";
       if (engineerOpen.value) loadEngineerContext();
     });
 
@@ -1112,7 +1546,7 @@ createApp({
       if (id == null || engineerRunning.value) return;
       const seq = ++engSeq;
       engineerText.value = "";
-      toolActivity.value = "";
+      toolActivity.value = "Инженер размышляет над решением…";
       engineerError.value = "";
       threadId.value = null;
       engineerRunning.value = true;
@@ -1128,8 +1562,8 @@ createApp({
       if (!question || threadId.value == null || engineerRunning.value) return;
       const seq = ++engSeq;
       const tid = threadId.value;
-      engineerText.value += `\n\n> ${question}\n\n`;
-      toolActivity.value = "";
+      engineerText.value += `\n\n> **Вопрос:** ${question}\n\n`;
+      toolActivity.value = "Инженер размышляет над решением…";
       engineerError.value = "";
       askText.value = "";
       engineerRunning.value = true;
@@ -1139,6 +1573,105 @@ createApp({
         engineerFailure(error, seq);
       }
     }
+
+    // ---------- форматирование markdown ----------
+
+    const setupQuery = ref("");
+
+    const filteredSetup = computed(() => {
+      const q = setupQuery.value.trim().toLowerCase();
+      if (!q) return setup.value;
+      return setup.value.filter(
+        (p) => p.path.toLowerCase().includes(q) || p.raw.toLowerCase().includes(q)
+      );
+    });
+
+    const groupedSetup = computed(() => {
+      const groups = {};
+      for (const p of filteredSetup.value) {
+        const parts = p.path.split(".");
+        const category = parts.length > 1 ? parts[0] : "General";
+        const shortKey = parts.length > 1 ? parts.slice(1).join(" · ") : p.path;
+        if (!groups[category]) groups[category] = [];
+        groups[category].push({ ...p, shortKey });
+      }
+      return groups;
+    });
+
+    function renderMarkdownTable(block) {
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (lines.length < 2) return null;
+      const isSeparator = (l) => /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?$/.test(l);
+      if (!isSeparator(lines[1])) return null;
+
+      const parseRow = (line) => {
+        let clean = line;
+        if (clean.startsWith("|")) clean = clean.slice(1);
+        if (clean.endsWith("|")) clean = clean.slice(0, -1);
+        return clean.split("|").map((cell) => cell.trim());
+      };
+
+      const headerCells = parseRow(lines[0]);
+      const rows = lines.slice(2).map(parseRow);
+
+      let html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
+      for (const cell of headerCells) {
+        html += `<th>${cell}</th>`;
+      }
+      html += "</tr></thead><tbody>";
+
+      for (const row of rows) {
+        html += "<tr>";
+        for (let i = 0; i < headerCells.length; i++) {
+          html += `<td>${row[i] ?? ""}</td>`;
+        }
+        html += "</tr>";
+      }
+
+      html += "</tbody></table></div>";
+      return html;
+    }
+
+    function renderMarkdown(text) {
+      if (!text) return "";
+      let html = text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+
+      html = html.replace(/```([\s\S]*?)```/g, (_, p1) => `<pre class="md-codeblock"><code>${p1.trim()}</code></pre>`);
+      html = html.replace(/`([^`]+)`/g, '<code class="md-inline-code">$1</code>');
+      html = html.replace(/^### (.*$)/gim, '<h4 class="md-h3">$1</h4>');
+      html = html.replace(/^## (.*$)/gim, '<h3 class="md-h2">$1</h3>');
+      html = html.replace(/^# (.*$)/gim, '<h2 class="md-h1">$1</h2>');
+      html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      html = html.replace(/^\s*[-*]\s+(.*$)/gim, '<li class="md-li">$1</li>');
+      html = html.replace(/^\s*\d+\.\s+(.*$)/gim, '<li class="md-li-num">$1</li>');
+      html = html.replace(/((?:<li class="md-li">.*<\/li>\n?)+)/g, '<ul class="md-ul">$1</ul>');
+      html = html.replace(/((?:<li class="md-li-num">.*<\/li>\n?)+)/g, '<ol class="md-ol">$1</ol>');
+      html = html.replace(/^&gt;\s+(.*$)/gim, '<blockquote class="md-quote">$1</blockquote>');
+
+      const blocks = html.split(/\n\n+/);
+      return blocks.map((b) => {
+        b = b.trim();
+        if (!b) return "";
+        const tableHtml = renderMarkdownTable(b);
+        if (tableHtml) return tableHtml;
+        if (
+          b.startsWith("<h") ||
+          b.startsWith("<ul") ||
+          b.startsWith("<ol") ||
+          b.startsWith("<pre") ||
+          b.startsWith("<blockquote")
+        ) {
+          return b;
+        }
+        return `<p class="md-p">${b.replace(/\n/g, "<br>")}</p>`;
+      }).join("");
+    }
+
+    const renderedEngineerText = computed(() => renderMarkdown(engineerText.value));
 
     // ---------- производные значения ----------
 
@@ -1303,6 +1836,7 @@ createApp({
       error,
       authStatus, showOfflineBanner,
       sessions, sessionId, laps, lapId, idealScope,
+      importing, importStatus, runImport,
       session, lap, findings, metrics, metricCount, trackMap,
       refLabel, losing, losingClass, lineToLine,
       turnRows, turnsPlaceholder, idealSegments, idealSummary, idealGain,
@@ -1310,7 +1844,9 @@ createApp({
       speedPath, speedRefPath, throttlePath, brakePath, deltaPath, deltaScale,
       engineerOpen, aiStatus, setup, threadId, engineerText, toolActivity,
       engineerRunning, engineerError, askText, engineerBusy,
-      toggleEngineer, runEngineer, askEngineer,
+      toggleEngineer, runEngineer, askEngineer, renderedEngineerText,
+      setupQuery, filteredSetup, groupedSetup,
+      trackThreads, selectedThreadId, loadingThread, switchThread, threadLabel,
       fmtTime, fmtDelta, fmtNum,
     };
   },

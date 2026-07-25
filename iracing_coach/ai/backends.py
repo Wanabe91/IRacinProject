@@ -19,7 +19,7 @@ from .provider import Message, TextChunk, ToolCall, TurnEnd
 
 #: Потолок токенов ответа за один ход. Ответ инженера короткий; цикл инструментов
 #: всё равно делает несколько ходов.
-DEFAULT_MAX_TOKENS = 4096
+DEFAULT_MAX_TOKENS = 8192
 
 
 # -- перевод нейтральных типов -> Anthropic ----------------------------------
@@ -124,6 +124,9 @@ class AnthropicProvider:
         self._client = client
 
     def stream(self, system: str, messages, tools) -> Iterator:
+        import time
+        import anthropic
+
         kwargs = {
             "model": self.model,
             "max_tokens": self._max_tokens,
@@ -132,10 +135,20 @@ class AnthropicProvider:
         }
         if tools:
             kwargs["tools"] = to_anthropic_tools(tools)
-        with self._client.messages.stream(**kwargs) as stream:
-            for text in stream.text_stream:
-                yield TextChunk(text)
-            final = stream.get_final_message()
+
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                with self._client.messages.stream(**kwargs) as stream:
+                    for text in stream.text_stream:
+                        yield TextChunk(text)
+                    final = stream.get_final_message()
+                break
+            except anthropic.RateLimitError as exc:
+                if attempt == max_retries - 1:
+                    raise
+                time.sleep(3 * (attempt + 1))
+
         for block in final.content:
             if getattr(block, "type", None) == "tool_use":
                 yield ToolCall(id=block.id, name=block.name, arguments=dict(block.input))
@@ -165,6 +178,9 @@ class OpenAICompatProvider:
         self._client = client
 
     def stream(self, system: str, messages, tools) -> Iterator:
+        import time
+        import openai
+
         kwargs = {
             "model": self.model,
             "max_tokens": self._max_tokens,
@@ -175,8 +191,21 @@ class OpenAICompatProvider:
             kwargs["tools"] = to_openai_tools(tools)
             kwargs["tool_choice"] = "auto"
 
+        max_retries = 3
+        chunks_stream = None
+        for attempt in range(max_retries):
+            try:
+                chunks_stream = self._client.chat.completions.create(**kwargs)
+                break
+            except (openai.RateLimitError, Exception) as exc:
+                is_rate_limit = isinstance(exc, openai.RateLimitError) or "429" in str(exc) or "overloaded" in str(exc).lower()
+                if is_rate_limit and attempt < max_retries - 1:
+                    time.sleep(3 * (attempt + 1))
+                    continue
+                raise
+
         frags: dict[int, dict] = {}
-        for chunk in self._client.chat.completions.create(**kwargs):
+        for chunk in chunks_stream:
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
@@ -196,3 +225,4 @@ class OpenAICompatProvider:
             args = json.loads(frag["args"]) if frag["args"].strip() else {}
             yield ToolCall(id=frag["id"] or f"call_{index}", name=frag["name"], arguments=args)
         yield TurnEnd()
+
