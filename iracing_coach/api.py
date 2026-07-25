@@ -775,7 +775,7 @@ def live_stream() -> StreamingResponse:
 @app.get("/live")
 def live_page() -> FileResponse:
     """Страница живой телеметрии. Открывается без учётки — realtime account-free."""
-    return FileResponse(WEB_DIR / "live.html")
+    return _page("live.html")
 
 
 # -- настройки ---------------------------------------------------------------
@@ -951,7 +951,7 @@ def validate_path(path: str) -> dict:
 @app.get("/settings")
 def settings_page() -> FileResponse:
     """Страница настроек: провайдер, пути, предпочтения. Открывается без учётки."""
-    return FileResponse(WEB_DIR / "settings.html")
+    return _page("settings.html")
 
 
 # -- профиль пилота ----------------------------------------------------------
@@ -968,10 +968,25 @@ def get_profile() -> dict:
         return profile_mod.build(conn)
 
 
+#: Страницы кэшировать можно, но только с переспросом. `FileResponse` шлёт
+#: `last-modified`/`etag` и ни одного `Cache-Control`, а без него браузер берёт
+#: эвристическую свежесть (доля возраста файла) и отдаёт страницу из кэша,
+#: вообще не сходив на сервер. После правки вёрстки пользователь ещё часами
+#: видит старую разметку — со сломанными ссылками на переехавшие маршруты.
+#: `no-cache` не запрещает хранить, а требует ревалидации: браузер спрашивает
+#: каждый раз и в неизменном случае получает дешёвый 304.
+_REVALIDATE = {"Cache-Control": "no-cache"}
+
+
+def _page(name: str) -> FileResponse:
+    """Отдать страницу из `web/` так, чтобы браузер не показывал старую версию."""
+    return FileResponse(WEB_DIR / name, headers=_REVALIDATE)
+
+
 @app.get("/profile")
 def profile_page() -> FileResponse:
     """Страница профиля пилота. Открывается без учётки."""
-    return FileResponse(WEB_DIR / "profile.html")
+    return _page("profile.html")
 
 
 # -- аутентификация онлайн-слоя ----------------------------------------------
@@ -1039,20 +1054,20 @@ def login_page() -> FileResponse:
     Вход не обязателен: ссылка «без входа» уводит на ту же `/main`, потому что
     локальный анализ учётки не требует.
     """
-    return FileResponse(WEB_DIR / "login.html")
+    return _page("login.html")
 
 
 @app.get("/main")
 def main_page() -> FileResponse:
     """Развилка после входа: разбор прошлых сессий или живая телеметрия."""
-    return FileResponse(WEB_DIR / "main.html")
+    return _page("main.html")
 
 
 @app.get("/analysis")
 def analysis() -> FileResponse:
     """Дашборд разбора кругов. Данные тянет теми же /api/* ручками, открывается
     без учётки — учётка нужна только онлайн-обогащению (каталог, синк)."""
-    return FileResponse(WEB_DIR / "analysis.html")
+    return _page("analysis.html")
 
 
 if WEB_DIR.exists():

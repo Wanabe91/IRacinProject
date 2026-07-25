@@ -85,6 +85,18 @@ def test_inner_pages_link_home_to_main_not_login(client):
         assert 'href="/"' not in body, path
 
 
+def test_pages_are_revalidated_by_browser(client):
+    """Страницы отдаются с `Cache-Control`, требующим переспроса.
+
+    Без него `FileResponse` шлёт только `last-modified`/`etag`, браузер берёт
+    эвристическую свежесть и отдаёт страницу из кэша, не сходив на сервер:
+    после правки вёрстки пользователь ещё часами видит старую разметку — со
+    ссылками на маршруты, которых уже нет.
+    """
+    for path in ("/", "/main", "/analysis", "/profile", "/settings", "/live"):
+        assert client.get(path).headers["cache-control"] == "no-cache", path
+
+
 def test_sync_endpoint_503_when_offline_without_live_client(client, monkeypatch):
     """Онлайн-ручка sync остаётся честно онлайн: без живого клиента — 503."""
     _authorise(client, monkeypatch)
