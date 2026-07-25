@@ -89,6 +89,23 @@ def test_engine_emits_advice_frames(race_ibt):
     assert any(a["event"] == "lap_completed" for a in advice)
 
 
+def test_engine_uses_advisor_for_advice(race_ibt):
+    from iracing_coach.ai.provider import FakeProvider, TextChunk
+    from iracing_coach.realtime.advisor import Advisor
+
+    # Провайдер отвечает на каждый вызов одинаково — детерминированно.
+    provider = FakeProvider(script=[[TextChunk("реплика инженера")] for _ in range(100)])
+    eng = Engine(
+        source.ReplaySource(race_ibt, interval_s=0.0),
+        telemetry_hz=10.0,
+        advisor=Advisor(provider),
+    )
+    sub = eng.subscribe()
+    eng.start()
+    advice = [f for f in _drain(sub) if f["type"] == "advice"]
+    assert any(a["text"] == "реплика инженера" for a in advice)
+
+
 def test_channel_delivery_failure_does_not_kill_read_loop(race_ibt):
     """Сбой канала доставки (лог/голос) не должен ронять фоновый цикл чтения:
     телеметрия и терминальный статус обязаны дойти до подписчика."""

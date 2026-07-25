@@ -15,8 +15,10 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from . import strategy
+from .advisor import Advisor, critical_text
 from .channel import Advice, AdviceChannel, NullChannel, template_text
 from .events import Detectors
 from .source import TelemetrySource, phase_of
@@ -47,6 +49,7 @@ class Engine:
         telemetry_hz: float = 10.0,
         channel: AdviceChannel | None = None,
         margin_laps: float = 1.0,
+        advisor: Advisor | None = None,
     ) -> None:
         self.source = source
         self.state = StintState(avg_laps=avg_laps)
@@ -54,6 +57,9 @@ class Engine:
         self.finished = False
         self.channel: AdviceChannel = channel if channel is not None else NullChannel()
         self.detectors = Detectors(margin_laps=margin_laps)
+        self.advisor = advisor
+        self._advice_seq = 0
+        self._llm_pool = ThreadPoolExecutor(max_workers=1) if advisor is not None else None
 
         self._subs: set[Subscriber] = set()
         self._lock = threading.Lock()
@@ -95,6 +101,8 @@ class Engine:
 
     def stop(self) -> None:
         self._stop.set()
+        if self._llm_pool is not None:
+            self._llm_pool.shutdown(wait=False)
 
     def _run(self) -> None:
         last_push = -1.0
@@ -108,14 +116,43 @@ class Engine:
             if interval <= 0 or frame.session_time - last_push >= interval:
                 self._broadcast(self._telemetry_frame())
                 last_push = frame.session_time
+        # Дождаться незавершённых генераций адвайзера, ЧТОБЫ их подсказки ушли
+        # подписчикам до терминального кадра (иначе последняя реплика теряется).
+        if self._llm_pool is not None:
+            self._llm_pool.shutdown(wait=True)
         self.finished = True
         self._broadcast(self._status_frame(phase="finished"))
 
     # -- кадры ----------------------------------------------------------
 
     def _emit_advice(self, event) -> None:
-        """Событие → шаблонная реплика: кадр в SSE (браузер) + доставка в канал (лог)."""
-        text = template_text(event)
+        """Озвучка события. Критичное — шаблоном мгновенно; иначе LLM вне цикла
+        чтения (устаревшая генерация отбрасывается по счётчику); без адвайзера —
+        детерминированный шаблон (M2)."""
+        forced = critical_text(event) if self.advisor is not None else None
+        if forced is not None:
+            self._deliver(event, forced)
+            return
+        if self.advisor is None or self._llm_pool is None:
+            self._deliver(event, template_text(event))
+            return
+
+        self._advice_seq += 1
+        seq = self._advice_seq
+        self._llm_pool.submit(self._compose_async, event, seq)
+
+    def _compose_async(self, event, seq: int) -> None:
+        """Генерация в воркере: пока модель думает, цикл чтения продолжает опрос.
+        Ответ по устаревшему событию (пришло новое) отбрасывается."""
+        try:
+            text = self.advisor.compose(event)
+        except Exception:  # noqa: BLE001 — сбой провайдера не должен ронять цикл чтения
+            text = template_text(event)
+        if seq != self._advice_seq:
+            return  # устарело — новое событие уже в работе
+        self._deliver(event, text)
+
+    def _deliver(self, event, text: str) -> None:
         self._broadcast({"type": "advice", "event": event.name, "text": text})
         try:
             self.channel.deliver(Advice(event=event.name, text=text, snapshot=event.snapshot))
