@@ -178,6 +178,15 @@
   .hero.bad { color: var(--accent); }
   .hero.dim { color: #5a5a5a; }
 
+  /* ── тренд времён круга ──────────────────────────────────────────── */
+
+  .trend { margin-top: 12px; }
+  .trend .k { display: block; margin-bottom: 6px; }
+  /* Выше столбик — медленнее круг: угасание темпа читается как подъём. */
+  .spark { display: flex; align-items: flex-end; gap: 3px; height: 34px; }
+  .spark i { flex: 1; border-radius: 2px 2px 0 0; background: rgba(143, 216, 154, .5); }
+  .spark i.slow { background: rgba(255, 122, 122, .7); }
+
   /* Пит-круг — единственная строка на странице, которая говорит «сделай»,
      поэтому она акцентная, а «хватает до конца» — наоборот, спокойная. */
   .pit { font-size: 14px; font-weight: 600; color: #e8a0a0; margin-top: 8px; }
@@ -277,6 +286,24 @@
         <div class="sub">{{ fuelSub }}</div>
       </div>
 
+      <div>
+        <div class="k">Темп — последний круг к лучшему</div>
+        <div class="hero" :class="paceHeroClass">{{ paceHeroValue }}</div>
+
+        <div class="trend">
+          <template v-if="lapBars.length">
+            <span class="k">Темп по кругам (посл. {{ lapBars.length }})</span>
+            <div class="spark">
+              <i v-for="b in lapBars" :key="b.key" :class="{ slow: b.slow }" :style="{ height: b.height }"></i>
+            </div>
+          </template>
+          <template v-else>
+            <span class="k">Темп по кругам</span>
+            <div class="sub">копим круги — нужно хотя бы два закрытых</div>
+          </template>
+        </div>
+      </div>
+
       <div class="mini">
         <div><div class="k">Бак</div><div class="v">{{ litres(fuel) }}</div></div>
         <div>
@@ -342,6 +369,9 @@
         // приборы — демотированы в полосу
         speed: 0, gear: 0, rpm: 0,
         lap: null, lapDistPct: 0, timeRemain: null,
+        // окно последних времён круга для спарклайна — единственное состояние,
+        // которого нет в кадре: сервер шлёт только последний круг
+        lapTimes: [],
         // лента
         advice: [], adviceId: 0,
         // темп потока — честное доказательство, что кадры идут
@@ -427,6 +457,26 @@
         if (this.fuelPerLap !== null) parts.push(`${this.fuelPerLap.toFixed(2)} л/круг`);
         return parts.join(' · ');
       },
+      paceHeroValue() { return this.paceDelta === null ? '—' : this.signed(this.paceDelta, 3); },
+      paceHeroClass() {
+        if (this.paceDelta === null) return 'dim';
+        return this.paceDelta < 0 ? 'ok' : 'warn';
+      },
+      // Нормируем по окну, а не по абсолютной шкале: разброс кругов — доли
+      // секунды при времени за минуту, иначе все столбики одной высоты.
+      // Пол в 25% оставляет самый быстрый круг видимым, а не нулевым.
+      lapBars() {
+        const xs = this.lapTimes;
+        if (xs.length < 2) return [];
+        const min = Math.min(...xs);
+        const max = Math.max(...xs);
+        const span = (max - min) || 1;
+        return xs.map((t, i) => ({
+          key: i,
+          height: `${25 + Math.round(((t - min) / span) * 75)}%`,
+          slow: t > min * 1.005,
+        }));
+      },
     },
 
     mounted() {
@@ -478,6 +528,12 @@
           this.lapsRemain = f.laps_remain ?? null;
           this.fuelToFinish = f.fuel_to_finish ?? null;
           this.lastLap = f.last_lap_time;
+          // Новый круг — это НОВОЕ значение last_lap_time, а не новый кадр:
+          // одно и то же время приходит десятки раз подряд весь следующий круг.
+          const lt = f.last_lap_time;
+          if (lt && lt > 0 && lt !== this.lapTimes[this.lapTimes.length - 1]) {
+            this.lapTimes = [...this.lapTimes, lt].slice(-8);
+          }
           this.paceDelta = f.pace_delta ?? null;
 
           this.speed = f.speed ?? 0;
