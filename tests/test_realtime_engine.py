@@ -63,3 +63,15 @@ def test_late_subscriber_after_finish_gets_terminal_frame(race_ibt):
     late = eng.subscribe()
     frame = late.get(timeout=2.0)
     assert frame == {"type": "status", "connected": True, "phase": "finished"}
+
+
+def test_engine_emits_advice_frames(race_ibt):
+    from iracing_coach.realtime.engine import Engine
+
+    eng = Engine(source.ReplaySource(race_ibt, interval_s=0.0), telemetry_hz=10.0)
+    sub = eng.subscribe()
+    eng.start()
+    frames = _drain(sub)
+    advice = [f for f in frames if f["type"] == "advice"]
+    # За 5 кругов детектор lap_completed сработает несколько раз.
+    assert any(a["event"] == "lap_completed" for a in advice)

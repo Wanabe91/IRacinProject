@@ -15,6 +15,8 @@ from __future__ import annotations
 import queue
 import threading
 
+from .channel import Advice, AdviceChannel, NullChannel, template_text
+from .events import Detectors
 from .source import TelemetrySource, phase_of
 from .state import StintState
 
@@ -39,11 +41,15 @@ class Engine:
         *,
         avg_laps: int = 3,
         telemetry_hz: float = 10.0,
+        channel: AdviceChannel | None = None,
+        margin_laps: float = 1.0,
     ) -> None:
         self.source = source
         self.state = StintState(avg_laps=avg_laps)
         self.telemetry_hz = telemetry_hz
         self.finished = False
+        self.channel: AdviceChannel = channel if channel is not None else NullChannel()
+        self.detectors = Detectors(margin_laps=margin_laps)
 
         self._subs: set[Subscriber] = set()
         self._lock = threading.Lock()
@@ -93,6 +99,8 @@ class Engine:
             if self._stop.is_set():
                 break
             self.state.update(frame)
+            for event in self.detectors.poll(self.state):
+                self._emit_advice(event)
             if interval <= 0 or frame.session_time - last_push >= interval:
                 self._broadcast(self._telemetry_frame())
                 last_push = frame.session_time
@@ -100,6 +108,12 @@ class Engine:
         self._broadcast(self._status_frame(phase="finished"))
 
     # -- кадры ----------------------------------------------------------
+
+    def _emit_advice(self, event) -> None:
+        """Событие → шаблонная реплика: кадр в SSE (браузер) + доставка в канал (лог)."""
+        text = template_text(event)
+        self._broadcast({"type": "advice", "event": event.name, "text": text})
+        self.channel.deliver(Advice(event=event.name, text=text, snapshot=event.snapshot))
 
     def _telemetry_frame(self) -> dict:
         """Прорежённый снимок датчиков. В M2 сюда добавятся числа стратегии."""
