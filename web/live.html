@@ -119,6 +119,30 @@
   .strip b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
   .strip .sep { color: #3a3a3a; }
 
+  /* ── слот live-дельты (резерв под Spec 2) ────────────────────────── */
+
+  /* Пунктир — та же идиома, что у прежнего слота карты: честно говорит
+     «здесь пока пусто», вместо того чтобы притворяться прибором. */
+  .delta-slot {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 14px;
+    padding: 12px 14px; border-radius: 12px;
+    border: 1px dashed rgba(255, 255, 255, .18);
+    background: linear-gradient(135deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
+  }
+  .delta-slot .lbl {
+    font-family: var(--display); font-weight: 600; font-size: 12px;
+    letter-spacing: 3px; color: #8a8a8a; text-transform: uppercase;
+  }
+  .delta-slot .bar {
+    flex: 1; min-width: 140px; position: relative;
+    height: 12px; border-radius: 6px; background: rgba(255, 255, 255, .05);
+  }
+  .delta-slot .bar::before {
+    content: ''; position: absolute; left: 50%; top: -3px;
+    width: 1px; height: 18px; background: rgba(255, 255, 255, .2);
+  }
+  .delta-slot .soon { font-size: 12px; color: #6f6f6f; }
+
   /* Пилюля статуса переезжает из топбара в полосу: «поток жив» — такой же
      прибор, как обороты, и жить должно рядом с ними. .flat снимает с неё
      коробку, цвет текста и светодиод остаются от .pill.ok/.bad/.neutral. */
@@ -210,6 +234,13 @@
       <span>Круг <b>{{ lap ?? '—' }}</b> · {{ lapPctLabel }}</span>
       <span class="sep">|</span>
       <span>Осталось <b>{{ remainLabel }}</b></span>
+    </div>
+
+    <!-- СЛОТ LIVE-ДЕЛЬТЫ — резерв под Spec 2 -->
+    <div class="delta-slot">
+      <span class="lbl">Δ к лучшему кругу</span>
+      <span class="bar"></span>
+      <span class="soon">появится отдельным этапом</span>
     </div>
 
     <div class="cols">
