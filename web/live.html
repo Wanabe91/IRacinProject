@@ -172,7 +172,7 @@
     font-family: var(--display); font-weight: 700; font-size: 44px; line-height: .9;
     letter-spacing: -1.5px; margin-top: 5px; font-variant-numeric: tabular-nums;
   }
-  .hero small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--ink-dim); }
+  .hero small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--ink-dim); margin-left: 6px; }
   .hero.ok { color: var(--ok); }
   .hero.warn { color: var(--accent-soft); }
   .hero.bad { color: var(--accent); }
@@ -519,7 +519,8 @@
       },
       litres(v) { return (v === null || v === undefined) ? '—' : `${Number(v).toFixed(2)} л`; },
       lapTime(v) {
-        if (!v) return '—';
+        // iRacing шлёт -1 в LapLastLapTime как сигнал «валидного круга ещё нет»
+        if (v === null || v === undefined || v <= 0) return '—';
         const m = Math.floor(v / 60);
         return m ? `${m}:${(v - m * 60).toFixed(3).padStart(6, '0')}` : v.toFixed(3);
       },
