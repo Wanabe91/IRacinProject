@@ -35,7 +35,7 @@ class Detectors:
 
     def __init__(self, margin_laps: float = 1.0) -> None:
         self.margin_laps = margin_laps
-        self._last_lap_completed: int = 0
+        self._last_lap_completed: int | None = None
         self._fuel_marginal_reported = False
         self._last_phase: str | None = None
         self._off_track_reported = False
@@ -43,9 +43,13 @@ class Detectors:
     def poll(self, state: StintState) -> list[Event]:
         events: list[Event] = []
 
-        # Круг закрыт: считаем от 0, а не от первого увиденного кадра, иначе
-        # детектор, засеянный сразу на lap_completed=1, проглотит этот круг.
-        if state.lap_completed > self._last_lap_completed:
+        # Круг закрыт. Первый poll — только опорная точка (как первый кадр в
+        # StintState): baseline устанавливается, событие не выдаётся. Срабатывает
+        # лишь на реально наблюдённом инкременте — без ложного события при
+        # подключении к сессии, уже идущей (lap_completed уже > 0 на входе).
+        if self._last_lap_completed is None:
+            self._last_lap_completed = state.lap_completed
+        elif state.lap_completed > self._last_lap_completed:
             self._last_lap_completed = state.lap_completed
             events.append(Event("lap_completed", _snapshot(state)))
 

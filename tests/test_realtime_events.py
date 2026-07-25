@@ -20,11 +20,12 @@ def _state(**kw):
 
 def test_lap_completed_fires_once_per_lap():
     det = Detectors()
-    s1 = _state(lap_completed=1)
-    s0 = _state(lap_completed=1)
-    assert any(e.name == "lap_completed" for e in det.poll(s1))
-    # Тот же счётчик — второй раз не сработает.
-    assert not any(e.name == "lap_completed" for e in det.poll(s0))
+    # Первый poll — только опорная точка: не срабатывает.
+    assert not any(e.name == "lap_completed" for e in det.poll(_state(lap_completed=0)))
+    # Счётчик вырос — событие ровно один раз.
+    assert any(e.name == "lap_completed" for e in det.poll(_state(lap_completed=1)))
+    # Тот же счётчик — второй раз молчит.
+    assert not any(e.name == "lap_completed" for e in det.poll(_state(lap_completed=1)))
 
 
 def test_fuel_marginal_fires_on_threshold_crossing_only_once():
@@ -59,6 +60,8 @@ def test_off_track_fires_when_leaving_surface():
 
 def test_event_snapshot_is_dict():
     det = Detectors()
-    events = det.poll(_state(lap_completed=1))
-    assert isinstance(events[0], Event)
-    assert isinstance(events[0].snapshot, dict)
+    det.poll(_state(lap_completed=0))                       # опорная точка
+    events = det.poll(_state(lap_completed=1))              # срабатывает lap_completed
+    lap_events = [e for e in events if e.name == "lap_completed"]
+    assert lap_events and isinstance(lap_events[0], Event)
+    assert isinstance(lap_events[0].snapshot, dict)
