@@ -50,13 +50,15 @@ def test_catalog_open_without_credentials_and_empty(client):
     assert client.get("/api/catalog/tracks").json() == []
 
 
-def test_profile_open_without_credentials(client):
+def test_profile_api_open_without_credentials(client):
+    """Гейт стоит на странице `/profile`, а не на ручке: сводка считается по
+    локальной базе, и учётки для неё не нужно."""
     assert client.get("/api/profile").status_code == 200
 
 
 def test_pages_open_without_credentials(client):
-    """Страницы дашборда отдаются всегда, редиректа на / без учётки больше нет."""
-    for path in ("/", "/main", "/analysis", "/profile", "/settings"):
+    """Разбор и настройки — без учётки: локальный анализ от неё не зависит."""
+    for path in ("/", "/main", "/analysis", "/settings"):
         resp = client.get(path)
         assert resp.status_code == 200, path
 
@@ -93,8 +95,33 @@ def test_pages_are_revalidated_by_browser(client):
     после правки вёрстки пользователь ещё часами видит старую разметку — со
     ссылками на маршруты, которых уже нет.
     """
-    for path in ("/", "/main", "/analysis", "/profile", "/settings", "/live"):
+    for path in ("/", "/main", "/analysis", "/settings", "/live"):
         assert client.get(path).headers["cache-control"] == "no-cache", path
+
+
+def test_profile_page_redirects_to_login_without_credentials(client):
+    """Профиль — единственная страница за входом, и гейт стоит на сервере:
+    ссылку в навигации можно обойти, набрав /profile руками."""
+    resp = client.get("/profile")
+    assert resp.status_code == 307
+    assert resp.headers["location"] == "/?next=/profile"
+
+
+def test_profile_page_opens_once_authorised(client, monkeypatch):
+    """После входа страница отдаётся как обычно, без редиректа."""
+    monkeypatch.setattr(api, "_background_sync", lambda: None)
+    _authorise(client, monkeypatch)
+    assert client.get("/profile").status_code == 200
+
+
+def test_profile_page_is_never_cached(client, monkeypatch):
+    """Обе ветки гейта запрещают кэш. Иначе браузер отдаёт `/profile` из
+    эвристической свежести, не спросив сервер, и вышедший пилот продолжает
+    видеть страницу — гейт обходится молча."""
+    assert client.get("/profile").headers["cache-control"] == "no-store"
+    monkeypatch.setattr(api, "_background_sync", lambda: None)
+    _authorise(client, monkeypatch)
+    assert client.get("/profile").headers["cache-control"] == "no-store"
 
 
 def test_sync_endpoint_503_when_offline_without_live_client(client, monkeypatch):

@@ -9,6 +9,10 @@
   (маршрут `/`). Учётка нужна только онлайн-слою (каталог машин/трасс,
   профиль, синк); локальный анализ работает без неё, отсюда вторая ссылка —
   «без входа», она ведёт на ту же развилку `/main`, что и успешный вход.
+
+  Страница читает `?next=` и после входа уводит туда — так гейт `/profile`
+  возвращает пилота на страницу, куда он шёл. Значение подставляется только
+  если это внутренний путь (см. `safeNext` ниже).
 -->
 <link rel="stylesheet" href="/static/fonts.css">
 <style>
@@ -396,6 +400,16 @@
 <script>
   const { createApp } = Vue;
 
+  // Куда уводить после входа. По умолчанию — на развилку; `?next=` приводит
+  // туда, откуда пилота развернул гейт (`/profile`). Берём только внутренний
+  // путь: один `/` в начале и дальше не разделитель. Обратный слэш проверяется
+  // наравне с прямым, потому что браузер нормализует его в URL: `/\evil.com`
+  // разбирается ровно как `//evil.com` — адрес чужого домена.
+  function safeNext() {
+    const raw = new URLSearchParams(location.search).get('next') || '';
+    return /^\/(?![/\\])/.test(raw) ? raw : '/main';
+  }
+
   createApp({
     data() {
       return { email: '', password: '', clientId: '', clientSecret: '',
@@ -414,7 +428,7 @@
               client_id: this.clientId, client_secret: this.clientSecret,
             }),
           });
-          if (r.ok) { window.location.href = '/main'; return; }
+          if (r.ok) { window.location.href = safeNext(); return; }
           const body = await r.json().catch(() => ({}));
           this.error = body.detail || 'Вход не удался';
         } catch (e) {

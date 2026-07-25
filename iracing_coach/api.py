@@ -16,8 +16,8 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -968,9 +968,13 @@ def get_profile() -> dict:
         return profile_mod.build(conn)
 
 
-#: Страницы кэшировать можно, но только с переспросом. `FileResponse` шлёт
-#: `last-modified`/`etag` и ни одного `Cache-Control`, а без него браузер берёт
-#: эвристическую свежесть (доля возраста файла) и отдаёт страницу из кэша,
+#: Ответ зависит от состояния входа, поэтому его нельзя даже класть в кэш:
+#: тот, кто открывал `/profile` до выхода, иначе продолжает видеть страницу.
+_NO_STORE = {"Cache-Control": "no-store"}
+
+#: Остальные страницы кэшировать можно, но только с переспросом. `FileResponse`
+#: шлёт `last-modified`/`etag` и ни одного `Cache-Control`, а без него браузер
+#: берёт эвристическую свежесть (доля возраста файла) и отдаёт страницу из кэша,
 #: вообще не сходив на сервер. После правки вёрстки пользователь ещё часами
 #: видит старую разметку — со сломанными ссылками на переехавшие маршруты.
 #: `no-cache` не запрещает хранить, а требует ревалидации: браузер спрашивает
@@ -984,9 +988,19 @@ def _page(name: str) -> FileResponse:
 
 
 @app.get("/profile")
-def profile_page() -> FileResponse:
-    """Страница профиля пилота. Открывается без учётки."""
-    return _page("profile.html")
+def profile_page() -> Response:
+    """Страница профиля пилота — за входом.
+
+    Гейт стоит на странице, а не на `/api/profile`: сама сводка считается по
+    локальной базе и учётки не требует, но профиль — это «кто я в iRacing»,
+    и показывать его анониму нечестно. Редирект серверный, потому что ссылку
+    в навигации можно обойти набором `/profile` руками; `next` возвращает
+    пилота туда, куда он шёл.
+    """
+    if not webdata_auth.has_credentials():
+        return RedirectResponse("/?next=/profile", status_code=307,
+                                headers=_NO_STORE)
+    return FileResponse(WEB_DIR / "profile.html", headers=_NO_STORE)
 
 
 # -- аутентификация онлайн-слоя ----------------------------------------------
@@ -1052,7 +1066,8 @@ def login_page() -> FileResponse:
     """Вход — с него открывается сайт. Форма шлёт `POST /api/auth/login`.
 
     Вход не обязателен: ссылка «без входа» уводит на ту же `/main`, потому что
-    локальный анализ учётки не требует.
+    локальный анализ учётки не требует. Сюда же разворачивает гейт `/profile`,
+    добавляя `?next=`.
     """
     return _page("login.html")
 
