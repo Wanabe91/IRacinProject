@@ -218,11 +218,17 @@
   }
   .empty { font-size: 13px; color: #6f6f6f; line-height: 1.5; }
 
-  @media (max-width: 860px) {
+  /* Основной сценарий — широкий второй монитор. Уже 900px колонки становятся
+     теснее пользы: складываем в стек, стратегия выше инженера. */
+  @media (max-width: 900px) {
     .cols { grid-template-columns: 1fr; }
   }
   @media (max-width: 520px) {
     .topbar { flex-direction: column; align-items: flex-start; }
+    .strip { font-size: 12px; gap: 6px 12px; }
+    .strip .sep { display: none; }
+    .hero { font-size: 36px; }
+    .mini { grid-template-columns: 1fr 1fr; }
   }
 </style>
 </head>
