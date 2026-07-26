@@ -131,3 +131,52 @@ def test_irsdk_identity_is_none_when_sdk_breaks(monkeypatch):
     fake_module = type("m", (), {"IRSDK": lambda self: _FakeIrsdk()})()
     monkeypatch.setitem(__import__("sys").modules, "irsdk", fake_module)
     assert source.IrsdkSource().identity() is None
+
+
+def test_irsdk_identity_self_heals_when_called_before_startup(monkeypatch):
+    """Находка 1: `identity()` вызванный ДО `startup()` (ровно то, что раньше
+    делал `Engine._load_reference()` до входа в `frames()`) не должен просто
+    молча сдаться на неинициализированном SDK.
+
+    У настоящего pyirsdk `_header` — `None` до `startup()`, и
+    `_get_session_info_binary` первой же строкой падает `AttributeError` на
+    `self._header.session_info_offset` (см. irsdk.py: `_header = None` в
+    `__init__`, присвоение — только внутри `startup()`, чтение — в
+    `_get_session_info_binary`). Дублёр ниже воспроизводит это ровно: пока
+    сим «не запущен» (`startup()` не поднимает `is_initialized`),
+    `_get_session_info_binary` кидает `AttributeError`.
+
+    Тест проверяет причину, а не просто исход: если бы `identity()` только
+    полагался на общий `except Exception` (как до находки 1b), `startup()`
+    внутри самого `identity()` ни разу не был бы вызван — счётчик остался бы
+    нулевым, а тест это ловит. Регрессия, которая уберёт самостоятельный
+    вызов `connected()`, уронит именно эту проверку, а не any-exception."""
+
+    class _FakeIrsdk:
+        is_session_info_utf8 = True
+
+        def __init__(self):
+            self.is_initialized = False
+            self.is_connected = False
+            self.startup_calls = 0
+
+        def startup(self):
+            self.startup_calls += 1
+            # Сим не запущен — startup() не поднимает is_initialized, как у
+            # настоящего pyirsdk без готовой shared memory.
+            return False
+
+        def _get_session_info_binary(self, key):
+            # Как настоящий pyirsdk с _header=None: если identity() дойдёт
+            # сюда без самостоятельной инициализации, он упадёт ровно так же,
+            # как упал бы на живом симе до первого кадра frames().
+            raise AttributeError("'NoneType' object has no attribute 'session_info_offset'")
+
+    fake = _FakeIrsdk()
+    fake_module = type("m", (), {"IRSDK": lambda self: fake})()
+    monkeypatch.setitem(__import__("sys").modules, "irsdk", fake_module)
+
+    assert source.IrsdkSource().identity() is None
+    # Самоинициализация действительно случилась, а не просто «исключение
+    # проглотили где-то ниже».
+    assert fake.startup_calls >= 1

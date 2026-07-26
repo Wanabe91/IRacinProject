@@ -288,8 +288,20 @@ class IrsdkSource:
         `_get_session_info_binary` — приватный метод pyirsdk. Версия зафиксирована
         в lock-файле, а обёртка превращает её пропажу в «нет эталона» вместо
         падения цикла чтения.
+
+        Самодостаточен по инициализации: метод держит свой контракт независимо
+        от того, кто и когда его позвал, а не только когда движок уже прошёл
+        через `frames()`. Если SDK ещё не поднят (`_header` внутри pyirsdk
+        `None` до `startup()`), пробуем поднять его сами через `connected()` —
+        и если сим всё равно не встал, честно отдаём `None`, а не наблюдаем,
+        как `_get_session_info_binary` падает `AttributeError` на неинициализированном
+        `_header`.
         """
         ir = self._sdk()
+        if not getattr(ir, "is_initialized", True):
+            self.connected()  # дозвать startup(), раз ещё не звали
+            if not getattr(ir, "is_initialized", True):
+                return None
         try:
             encoding = "utf-8" if ir.is_session_info_utf8 else "cp1252"
             blocks = []
