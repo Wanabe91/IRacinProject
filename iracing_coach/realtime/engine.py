@@ -4,7 +4,8 @@ HTTP-агностичен — как `ai/engineer.py` не знает про Fas
 драйверы: подписываются на кадры и стартуют движок. Цикл читает источник в
 фоновом потоке (источник блокирующий, а состояние копится и без открытого
 браузера), обновляет `StintState` и рассылает:
-- `telemetry` — прорежённый до `telemetry_hz` снимок датчиков;
+- `telemetry` — прорежённый до `telemetry_hz` снимок датчиков, включая дельту
+  к эталонному кругу (`delta_s`, `predicted_lap_s`, `ref_lap_s`, `delta_state`);
 - `status` — связь и фаза (в т.ч. финальный `phase="finished"` в конце потока).
 
 Подсказки (шаблонные в M2, LLM в M3) подключатся здесь же, отдельными кадрами.
@@ -20,7 +21,9 @@ from concurrent.futures import ThreadPoolExecutor
 from . import strategy
 from .advisor import Advisor, critical_text
 from .channel import Advice, AdviceChannel, NullChannel, template_text
+from .delta import DeltaTracker
 from .events import Detectors
+from .reference import NullReferences, ReferenceProvider
 from .source import TelemetrySource, phase_of
 from .state import StintState
 
@@ -50,6 +53,7 @@ class Engine:
         channel: AdviceChannel | None = None,
         margin_laps: float = 1.0,
         advisor: Advisor | None = None,
+        references: ReferenceProvider | None = None,
         reconnect_delay_s: float = 2.0,
     ) -> None:
         self.source = source
@@ -64,6 +68,10 @@ class Engine:
         self.advisor = advisor
         self._advice_seq = 0
         self._llm_pool = ThreadPoolExecutor(max_workers=1) if advisor is not None else None
+        self.references: ReferenceProvider = (
+            references if references is not None else NullReferences()
+        )
+        self.delta = DeltaTracker()
 
         self._subs: set[Subscriber] = set()
         self._lock = threading.Lock()
@@ -135,15 +143,41 @@ class Engine:
             self.finished = True
             self._broadcast(self._status_frame(phase="finished"))
 
+    def _load_reference(self) -> None:
+        """Эталон под текущую связку трасса+машина, на каждый заход в источник.
+
+        Именно на заход, а не на создание движка: за обрывом почти всегда новая
+        сессия, а с ней потенциально другая трасса. Идентичность, прочитанная
+        однажды при старте процесса, после первого же реконнекта считала бы
+        дельту к эталону с прошлой трассы.
+
+        `identity` берётся через `getattr`: протокол источника уже трактуется
+        защитно (см. `reconnects`), и дублёр без этого метода обязан дать «нет
+        эталона», а не уронить цикл чтения.
+        """
+        reference = None
+        identity_fn = getattr(self.source, "identity", None)
+        if identity_fn is not None:
+            try:
+                identity = identity_fn()
+                if identity is not None:
+                    reference = self.references.load(identity)
+            except Exception:  # noqa: BLE001 — сессия/база недоступны: едем без эталона
+                log.exception("эталон для live-дельты не загружен")
+                reference = None
+        self.delta.set_reference(reference)
+
     def _read_until_source_ends(self) -> None:
         """Один заход в источник. Исключение здесь — обрыв, а не смерть движка."""
         last_push = -1.0
         interval = 1.0 / self.telemetry_hz if self.telemetry_hz > 0 else 0.0
+        self._load_reference()
         try:
             for frame in self.source.frames():
                 if self._stop.is_set():
                     return
                 self.state.update(frame)
+                self.delta.update(frame)
                 for event in self.detectors.poll(self.state):
                     self._emit_advice(event)
                 if interval <= 0 or frame.session_time - last_push >= interval:
@@ -202,6 +236,7 @@ class Engine:
     def _telemetry_frame(self) -> dict:
         """Прорежённый снимок датчиков плюс числа стратегии (их считает strategy.py)."""
         snap = self.state.snapshot()
+        delta = self.delta.snapshot()
         return {
             "type": "telemetry",
             "fuel": snap["fuel_level"],
@@ -225,6 +260,12 @@ class Engine:
             "steering": snap["steering"],
             "rpm_shift": self.state.rpm_shift,
             "rpm_blink": self.state.rpm_blink,
+            # Дельта к эталону: единственное число на странице, которое говорит
+            # о потере ВО ВРЕМЯ круга, а не после него.
+            "delta_s": delta.delta_s,
+            "predicted_lap_s": delta.predicted_lap_s,
+            "ref_lap_s": delta.ref_lap_s,
+            "delta_state": delta.state,
             "session_time_remain": strategy.time_remaining(self.state),
         }
 

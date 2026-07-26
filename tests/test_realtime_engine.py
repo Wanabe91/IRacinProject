@@ -251,3 +251,96 @@ def test_engine_announces_lost_connection_to_subscribers():
     seen = [sub.get(timeout=2.0) for _ in range(3)]
     eng.stop()
     assert any(f["type"] == "status" and f["phase"] == "disconnected" for f in seen)
+
+
+def test_telemetry_frame_carries_delta_fields(race_ibt):
+    """Без провайдера эталона кадр всё равно несёт поля дельты — фронт не
+    должен угадывать, есть они в этой версии сервера или нет."""
+    eng = Engine(source.ReplaySource(race_ibt, interval_s=0.0), telemetry_hz=10.0)
+    sub = eng.subscribe()
+    eng.start()
+    telemetry = [f for f in _drain(sub) if f["type"] == "telemetry"]
+    assert telemetry[0]["delta_state"] == "no_ref"
+    assert telemetry[0]["delta_s"] is None
+    assert "predicted_lap_s" in telemetry[0]
+    assert "ref_lap_s" in telemetry[0]
+
+
+def test_engine_computes_delta_against_provided_reference(race_ibt):
+    """Синтетический круг — 30 с ровного темпа. Эталон на 30 с даёт дельту
+    около нуля, эталон на 31 с — уверенный минус: пилот быстрее эталона."""
+    import numpy as np
+
+    from iracing_coach.realtime.reference import build_reference
+
+    grid = np.linspace(0.0, 1.0, 1000, endpoint=False)
+
+    class _Refs:
+        def __init__(self, lap_time):
+            self._ref = build_reference(grid, grid * lap_time, lap_time)
+
+        def load(self, identity):
+            assert identity.track_name == "testtrack short"
+            assert identity.car_path == "testcar"
+            return self._ref
+
+    def _deltas(lap_time):
+        eng = Engine(
+            source.ReplaySource(race_ibt, interval_s=0.0),
+            telemetry_hz=10.0,
+            references=_Refs(lap_time),
+        )
+        sub = eng.subscribe()
+        eng.start()
+        frames = [f for f in _drain(sub) if f["type"] == "telemetry"]
+        return [f["delta_s"] for f in frames if f["delta_state"] == "ok"]
+
+    on_pace = _deltas(30.0)
+    assert on_pace and max(abs(d) for d in on_pace) < 0.2
+
+    slow_reference = _deltas(31.0)
+    assert min(slow_reference) < -0.5
+
+
+def test_source_without_identity_degrades_to_no_ref(race_ibt):
+    """Чужой источник (тестовый дублёр) может не знать про identity(). Это
+    «нет эталона», а не падение цикла чтения."""
+
+    class _Bare:
+        reconnects = False
+
+        def connected(self):
+            return True
+
+        def frames(self):
+            yield from source.ReplaySource(race_ibt, interval_s=0.0).frames()
+
+    class _Refs:
+        def load(self, identity):
+            raise AssertionError("не должно вызываться без identity()")
+
+    eng = Engine(_Bare(), telemetry_hz=10.0, references=_Refs())
+    sub = eng.subscribe()
+    eng.start()
+    telemetry = [f for f in _drain(sub) if f["type"] == "telemetry"]
+    assert telemetry and all(f["delta_state"] == "no_ref" for f in telemetry)
+
+
+def test_broken_reference_provider_does_not_kill_the_loop(race_ibt):
+    """Провайдер бросил — поток кадров обязан идти дальше."""
+
+    class _Broken:
+        def load(self, identity):
+            raise RuntimeError("база отвалилась")
+
+    eng = Engine(
+        source.ReplaySource(race_ibt, interval_s=0.0),
+        telemetry_hz=10.0,
+        references=_Broken(),
+    )
+    sub = eng.subscribe()
+    eng.start()
+    frames = _drain(sub)
+    telemetry = [f for f in frames if f["type"] == "telemetry"]
+    assert telemetry and all(f["delta_state"] == "no_ref" for f in telemetry)
+    assert frames[-1]["phase"] == "finished"
