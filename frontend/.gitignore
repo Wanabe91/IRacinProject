@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Скриншоты стенда сравнения (Задача 0) — приёмочный эталон, в репозиторий не едут
+.reference/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
