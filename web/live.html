@@ -132,7 +132,12 @@
     border: 1px dashed rgba(255, 255, 255, .18);
     background: linear-gradient(135deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
   }
-  .delta-slot.live { border-style: solid; border-color: rgba(255, 255, 255, .10); }
+  /* Не .live: этот класс уже занят обёрткой всей страницы (см. .live выше,
+     ~строка 100, display: flex column) — навешенный на .delta-slot, он бы
+     переопределял flex-direction и центрирование самого слота. .reading —
+     «в слоте живое показание прибора», без пересечений с другими правилами
+     файла. */
+  .delta-slot.reading { border-style: solid; border-color: rgba(255, 255, 255, .10); }
   .delta-slot .lbl {
     font-family: var(--display); font-weight: 600; font-size: 12px;
     letter-spacing: 3px; color: #8a8a8a; text-transform: uppercase;
@@ -293,7 +298,7 @@
 
     <!-- LIVE-ДЕЛЬТА: единственное число на странице, которое говорит о потере
          ВО ВРЕМЯ круга, а не после него. -->
-    <div class="delta-slot" :class="{ live: deltaLive }">
+    <div class="delta-slot" :class="{ reading: deltaLive }">
       <span class="lbl">Δ к лучшему кругу</span>
       <span class="val" :class="deltaClass">{{ deltaValue }}</span>
       <span class="bar"><i class="fill" :class="deltaClass" :style="deltaFill"></i></span>
