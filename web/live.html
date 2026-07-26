@@ -121,20 +121,31 @@
   .strip b { color: var(--ink); font-weight: 700; }
   .strip .sep { color: #3a3a3a; }
 
-  /* ── слот live-дельты (резерв под Spec 2) ────────────────────────── */
+  /* ── слот live-дельты ────────────────────────────────────────────── */
 
-  /* Пунктир — та же идиома, что у прежнего слота карты: честно говорит
-     «здесь пока пусто», вместо того чтобы притворяться прибором. */
+  /* Пунктир остаётся идиомой «здесь пока пусто», но теперь включается по
+     состоянию: без эталона, до линии старт-финиша и в пит-круге показывать
+     действительно нечего. Живая дельта получает сплошную рамку. */
   .delta-slot {
     display: flex; align-items: center; flex-wrap: wrap; gap: 14px;
     padding: 12px 14px; border-radius: 12px;
     border: 1px dashed rgba(255, 255, 255, .18);
     background: linear-gradient(135deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
   }
+  .delta-slot.live { border-style: solid; border-color: rgba(255, 255, 255, .10); }
   .delta-slot .lbl {
     font-family: var(--display); font-weight: 600; font-size: 12px;
     letter-spacing: 3px; color: #8a8a8a; text-transform: uppercase;
   }
+  /* tabular-nums и фиксированная ширина обязательны: число меняется 20 раз в
+     секунду, и на пропорциональных цифрах оно дёргало бы всю строку. */
+  .delta-slot .val {
+    font-family: var(--display); font-weight: 700; font-size: 34px; line-height: 1;
+    font-variant-numeric: tabular-nums; min-width: 116px; text-align: right;
+  }
+  .delta-slot .val.ok { color: var(--ok); }
+  .delta-slot .val.bad { color: var(--accent); }
+  .delta-slot .val.dim { color: #5a5a5a; }
   .delta-slot .bar {
     flex: 1; min-width: 140px; position: relative;
     height: 12px; border-radius: 6px; background: rgba(255, 255, 255, .05);
@@ -143,6 +154,12 @@
     content: ''; position: absolute; left: 50%; top: -3px;
     width: 1px; height: 18px; background: rgba(255, 255, 255, .2);
   }
+  .delta-slot .fill {
+    position: absolute; top: 0; bottom: 0; border-radius: 6px;
+    transition: left .1s linear, width .1s linear;
+  }
+  .delta-slot .fill.ok { background: var(--ok); }
+  .delta-slot .fill.bad { background: var(--accent); }
   .delta-slot .soon { font-size: 12px; color: #6f6f6f; }
 
   /* Пилюля статуса переезжает из топбара в полосу: «поток жив» — такой же
@@ -274,11 +291,13 @@
       <span>Осталось <b>{{ remainLabel }}</b></span>
     </div>
 
-    <!-- СЛОТ LIVE-ДЕЛЬТЫ — резерв под Spec 2 -->
-    <div class="delta-slot">
+    <!-- LIVE-ДЕЛЬТА: единственное число на странице, которое говорит о потере
+         ВО ВРЕМЯ круга, а не после него. -->
+    <div class="delta-slot" :class="{ live: deltaLive }">
       <span class="lbl">Δ к лучшему кругу</span>
-      <span class="bar"></span>
-      <span class="soon">появится отдельным этапом</span>
+      <span class="val" :class="deltaClass">{{ deltaValue }}</span>
+      <span class="bar"><i class="fill" :class="deltaClass" :style="deltaFill"></i></span>
+      <span class="soon">{{ deltaNote }}</span>
     </div>
 
     <div class="cols">
@@ -388,6 +407,8 @@
         // стратегия
         fuel: null, fuelPerLap: null, lapsOfFuel: null, lapsRemain: null,
         fuelToFinish: null, lastLap: null, paceDelta: null,
+        // live-дельта
+        deltaS: null, predictedLap: null, refLap: null, deltaState: 'no_ref',
         // приборы — демотированы в полосу
         speed: 0, gear: 0, rpm: 0,
         lap: null, lapDistPct: 0, timeRemain: null,
@@ -492,6 +513,35 @@
         if (this.paceDelta === null) return 'dim';
         return this.paceDelta <= 0 ? 'ok' : 'warn';
       },
+      // Живая дельта показывается только когда сервер сказал `ok` И поток идёт:
+      // после обрыва последнее число мгновенно устаревает, а выглядит свежим.
+      deltaLive() { return this.deltaState === 'ok' && this.deltaS !== null && this.streaming; },
+      deltaValue() { return this.deltaLive ? this.signed(this.deltaS, 2) : '—'; },
+      deltaClass() {
+        if (!this.deltaLive) return 'dim';
+        return this.deltaS <= 0 ? 'ok' : 'bad';
+      },
+      // Полоса от центральной риски, шкала ±1 с. За пределом полоса упирается,
+      // а число продолжает расти: шкала для периферийного зрения, число для
+      // точного.
+      deltaFill() {
+        if (!this.deltaLive) return { left: '50%', width: '0%' };
+        const clamped = Math.max(-1, Math.min(1, this.deltaS));
+        const half = Math.abs(clamped) * 50;
+        return clamped <= 0
+          ? { left: `${50 - half}%`, width: `${half}%` }
+          : { left: '50%', width: `${half}%` };
+      },
+      deltaNote() {
+        if (!this.streaming) return 'ждём поток';
+        if (this.deltaState === 'no_ref') return 'нет эталона: импортируйте заезд на этой трассе и машине';
+        if (this.deltaState === 'warmup') return 'ждём линию старт-финиша';
+        if (this.deltaState === 'pit') return 'пит-круг';
+        const parts = [];
+        if (this.predictedLap !== null) parts.push(`выйдет ${this.lapTime(this.predictedLap)}`);
+        if (this.refLap !== null) parts.push(`эталон ${this.lapTime(this.refLap)}`);
+        return parts.join(' · ');
+      },
       // Нормируем по окну, а не по абсолютной шкале: разброс кругов — доли
       // секунды при времени за минуту, иначе все столбики одной высоты.
       // Пол в 25% оставляет самый быстрый круг видимым, а не нулевым.
@@ -588,6 +638,10 @@
             this.sawPitRoad = false;
           }
           this.paceDelta = f.pace_delta ?? null;
+          this.deltaS = f.delta_s ?? null;
+          this.predictedLap = f.predicted_lap_s ?? null;
+          this.refLap = f.ref_lap_s ?? null;
+          this.deltaState = f.delta_state ?? 'no_ref';
 
           this.speed = f.speed ?? 0;
           this.gear = f.gear ?? 0;
