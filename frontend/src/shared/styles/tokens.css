@@ -1,0 +1,37 @@
+/* Единственный :root приложения. Собран из шести :root эталонных страниц, где
+   одноимённые токены расходились: --ink был и #f2f2f2, и #e8e8e8, --ink-dim —
+   и #9c9c9c, и #8a8a8a, зелёный назывался то --good, то --ok. Свести их к
+   одному значению нельзя — страницы посветлели бы; поэтому расхождения
+   разведены по именам, а страницы при переносе ссылаются на нужное. */
+:root {
+  --bg: #0a0a0a;
+
+  /* Основной текст: --ink на login/main/analysis/profile, --ink-2 на
+     live/settings (там он и был --ink). */
+  --ink: #f2f2f2;
+  --ink-2: #e8e8e8;
+  --ink-3: #b8b8b8;
+
+  /* Приглушённый: --ink-dim на login/main, --muted на остальных. */
+  --ink-dim: #9c9c9c;
+  --muted: #8a8a8a;
+
+  --good: #8fd89a;
+  --good-soft: #a9cfb0;
+  --bad: #ff6b6b;
+
+  /* Красный — редкий акцент: точка апекса, live-индикатор, отрицательная
+     дельта. Не заливка кнопок: основные кнопки светлые (#f0f0f0 на #111). */
+  --accent: #ff2d2d;
+  --accent-soft: #ff7a7a;
+
+  --display: 'Rajdhani', 'Segoe UI Semibold', sans-serif;
+  --body: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+
+  --panel: linear-gradient(135deg, rgba(255,255,255,.04), rgba(255,255,255,.015));
+  --panel-strong: linear-gradient(135deg, rgba(255,255,255,.055), rgba(255,255,255,.02));
+  --edge: rgba(255,255,255,.09);
+
+  --field-bg: rgba(255, 255, 255, .03);
+  --field-border: rgba(255, 255, 255, .14);
+}
