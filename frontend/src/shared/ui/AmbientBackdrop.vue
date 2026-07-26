@@ -157,12 +157,19 @@ defineProps<{ variant: 'panel' | 'stage' }>()
 .is-stage .sweep-3 { top: 78%; width: 36%; height: 5px; background: linear-gradient(90deg, transparent, #bbb, transparent); filter: blur(4px); animation-duration: 11s; animation-delay: 4s; }
 
 /* Видео не подчиняется CSS-анимациям — гасим отдельно, иначе просившим
-   меньше движения станет только хуже. */
+   меньше движения станет только хуже.
+
+   .sweep отключается через .is-panel .sweep/.is-stage .sweep, а не голым
+   .sweep: у безусловных правил .is-panel .sweep/.is-stage .sweep (строки
+   149, 154) специфичность (0,2,0), медиа-запрос её не поднимает, и голое
+   .sweep { animation: none } с (0,1,0) проиграло бы им независимо от
+   порядка в файле — росчерки продолжили бы ехать при reduce. */
 @media (prefers-reduced-motion: reduce) {
   .bg-wash,
   .backdrop-base,
   .backdrop-sheen,
-  .sweep { animation: none; }
+  .is-panel .sweep,
+  .is-stage .sweep { animation: none; }
   .sweep { opacity: .25; }
   .bg-video,
   .track-video { display: none; }
