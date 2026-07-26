@@ -33,7 +33,19 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function login(credentials: { email: string; password: string; client_id: string; client_secret: string }) {
-    await api.post<{ ok: boolean }>('/api/auth/login', credentials)
+    // Не через общий api.post: у него при отсутствии `detail` в теле общий
+    // фолбэк `HTTP error {status}`, а эталон (web/login.html:432-433) показывал
+    // именно `body.detail || 'Вход не удался'` — сохраняем это дословно, не
+    // трогая клиент, которым пользуются остальные ручки.
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    })
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}))
+      throw new Error(body.detail || 'Вход не удался')
+    }
     await checkStatus()
   }
 
