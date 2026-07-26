@@ -10,13 +10,6 @@ web/*.webm
 .playwright-mcp/
 .superpowers/
 
-# Сборка фронтенда: пересобирается `cd frontend && npm run build`. Пока в
-# public/ лежит несжатый ролик, сборка тянет его копией и весит сотни МБ —
-# до пережатия ролика (см. план 2026-07-26-design-port-to-vite) в репозиторий
-# ей нельзя.
-web/dist/
-frontend/public/*.webm
-
 # Настройки провайдера LLM: ключ там не лежит (только имя env-переменной), но
 # base_url и выбор модели личные. В репозитории — ai.example.toml.
 ai.toml
