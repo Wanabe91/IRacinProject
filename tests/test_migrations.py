@@ -12,6 +12,7 @@ import sqlite3
 import pytest
 
 from iracing_coach import api, db
+from iracing_coach.ai import store
 
 # Схема на коммите cfdc805: повороты размечены на трассу, у заметки своя
 # колонка car_id. Отличия от актуальной — ровно то, что чинит миграция до v2.
@@ -492,3 +493,136 @@ def test_v5_database_gains_live_advice_table(tmp_path):
     assert {"id", "session_ref", "event", "snapshot", "text", "created_at"} <= cols
     assert db.schema_version(conn) == db.SCHEMA_VERSION
     conn.close()
+
+
+# -- миграция v6 -> v7 -------------------------------------------------------
+
+# Форма ai_threads на версии 6 — без `title`. Списана дословно, а не собрана из
+# `db.SCHEMA`: тесту нужно зафиксированное прошлое, иначе сравнивать не с чем.
+_AI_THREADS_V6 = """
+CREATE TABLE ai_threads (
+    id            INTEGER PRIMARY KEY,
+    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    provider      TEXT NOT NULL DEFAULT '',
+    model         TEXT NOT NULL DEFAULT '',
+    dossier       TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+
+def make_v6_db(path):
+    """База формы v6 с заполненным тредом: разбор, который уже лежит у пилота."""
+    conn = db.connect(path)  # свежая БД сразу на SCHEMA_VERSION
+    conn.execute("INSERT INTO tracks (id, ir_name, display_name) VALUES (1, 'x', 'X')")
+    conn.execute("INSERT INTO cars (id, ir_path, screen_name) VALUES (1, 'c', 'C')")
+    conn.execute(
+        "INSERT INTO sessions (id, ibt_path, file_hash, track_id, car_id)"
+        " VALUES (1, 'x.ibt', 'hash-x', 1, 1)"
+    )
+    conn.execute("DROP TABLE ai_messages")
+    conn.execute("DROP TABLE ai_threads")
+    conn.executescript(_AI_THREADS_V6)
+    conn.execute(
+        "CREATE TABLE ai_messages ("
+        " id INTEGER PRIMARY KEY,"
+        " thread_id INTEGER NOT NULL REFERENCES ai_threads(id) ON DELETE CASCADE,"
+        " role TEXT NOT NULL,"
+        " content TEXT NOT NULL,"
+        " tool_name TEXT NOT NULL DEFAULT '',"
+        " created_at TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
+    conn.execute(
+        "INSERT INTO ai_threads (id, session_id, provider, model, dossier)"
+        " VALUES (5, 1, 'anthropic', 'claude', '{\"laps\": 3}')"
+    )
+    conn.executemany(
+        "INSERT INTO ai_messages (id, thread_id, role, content) VALUES (?, 5, ?, ?)",
+        [(50, "user", "досье"), (51, "assistant", "перетормаживаешь в 3-м")],
+    )
+    conn.execute("PRAGMA user_version = 6")
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_v6_database_gains_thread_title(tmp_path):
+    """v6 → v7: колонка появляется, а лежащий разбор не теряется.
+
+    Тред и его сообщения — единственное в ИИ-слое, что не пересчитывается:
+    заново сходить в модель за тем же ответом нельзя.
+    """
+    path = make_v6_db(tmp_path / "v6.db")
+
+    conn = db.connect(path)
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    thread = conn.execute("SELECT * FROM ai_threads WHERE id = 5").fetchone()
+    rows = conn.execute("SELECT content FROM ai_messages ORDER BY id")
+    messages = [row["content"] for row in rows]
+    conn.close()
+
+    assert thread["title"] == ""
+    assert thread["provider"] == "anthropic"
+    assert thread["dossier"] == '{"laps": 3}'
+    assert messages == ["досье", "перетормаживаешь в 3-м"]
+
+
+def _thread(path) -> int:
+    """Свежая база с одним пустым тредом; возвращает его id."""
+    conn = db.connect(path)
+    conn.execute("INSERT INTO tracks (id, ir_name, display_name) VALUES (1, 'x', 'X')")
+    conn.execute("INSERT INTO cars (id, ir_path, screen_name) VALUES (1, 'c', 'C')")
+    conn.execute(
+        "INSERT INTO sessions (id, ibt_path, file_hash, track_id, car_id)"
+        " VALUES (1, 'x.ibt', 'hash-x', 1, 1)"
+    )
+    thread_id = store.create_thread(conn, 1, "anthropic", "claude", {"laps": 3})
+    conn.close()
+    return thread_id
+
+
+def _title(path, thread_id: int) -> str:
+    conn = _raw(path)
+    title = conn.execute("SELECT title FROM ai_threads WHERE id = ?", (thread_id,)).fetchone()[0]
+    conn.close()
+    return title
+
+
+def test_set_title_names_empty_thread(tmp_path):
+    path = tmp_path / "ai.db"
+    thread_id = _thread(path)
+
+    conn = db.connect(path)
+    store.set_title(conn, thread_id, "Торможение в 3-м повороте")
+    conn.close()
+
+    assert _title(path, thread_id) == "Торможение в 3-м повороте"
+
+
+def test_set_title_keeps_first_name(tmp_path):
+    """Дозапрос не переименовывает ветку: тема считается по первому ответу."""
+    path = tmp_path / "ai.db"
+    thread_id = _thread(path)
+
+    conn = db.connect(path)
+    store.set_title(conn, thread_id, "Торможение в 3-м повороте")
+    store.set_title(conn, thread_id, "Давление в шинах")
+    conn.close()
+
+    assert _title(path, thread_id) == "Торможение в 3-м повороте"
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\n\t"])
+def test_blank_title_neither_names_nor_erases(tmp_path, blank):
+    """Пустая тема — не название: ни занять пустой тред, ни затереть готовое."""
+    path = tmp_path / "ai.db"
+    thread_id = _thread(path)
+
+    conn = db.connect(path)
+    store.set_title(conn, thread_id, blank)
+    assert _title(path, thread_id) == ""
+    store.set_title(conn, thread_id, "Торможение в 3-м повороте")
+    store.set_title(conn, thread_id, blank)
+    conn.close()
+
+    assert _title(path, thread_id) == "Торможение в 3-м повороте"

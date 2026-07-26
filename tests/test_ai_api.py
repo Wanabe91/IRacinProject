@@ -169,3 +169,90 @@ def test_followup_rejects_blank_question(client, configured, monkeypatch):
 def test_thread_not_found_is_404(client, configured, monkeypatch):
     _use_script(monkeypatch, [TextChunk("x")])
     assert client.post("/api/threads/9999/messages", json={"question": "q"}).status_code == 404
+
+
+# -- название треда ----------------------------------------------------------
+#
+# Второй ход в сценарии достаётся вызову `ai.title.compose`: движок инженера
+# останавливается на ходе без инструментов, а имя треда считается отдельным
+# запросом уже после него.
+
+
+def test_thread_is_named_after_the_answer(client, configured, monkeypatch):
+    """Кадр `title` идёт ПОСЛЕ `done` и попадает в список чатов.
+
+    Порядок важен: имя — ещё один поход к модели, и до него ответ уже дорисован.
+    Иначе готовый разбор лишнюю секунду висит под спиннером ради подписи слева.
+    """
+    _use_script(
+        monkeypatch,
+        [TextChunk("Машина недоворачивает на входе в третий.")],
+        [TextChunk("Недостаточная поворачиваемость")],
+    )
+    sid = _first_session_id(client)
+    frames = _sse_frames(client.post(f"/api/sessions/{sid}/engineer", json={"question": "q"}).text)
+
+    kinds = [f["type"] for f in frames]
+    assert kinds[-2:] == ["done", "title"]
+    thread_id = frames[-1]["thread_id"]
+    assert frames[-1]["title"] == "Недостаточная поворачиваемость"
+
+    threads = client.get(f"/api/sessions/{sid}/threads").json()
+    assert [t["title"] for t in threads if t["id"] == thread_id] == ["Недостаточная поворачиваемость"]
+
+
+def test_unnamed_thread_still_completes(client, configured, monkeypatch):
+    """Модель не назвала тему — разбор всё равно готов и сохранён.
+
+    Имя треда — украшение; товар это ответ, и пустой заголовок не повод рвать
+    стрим или показывать пилоту ошибку.
+    """
+    _use_script(monkeypatch, [TextChunk("Разбор.")], [TextChunk("   ")])
+    sid = _first_session_id(client)
+    frames = _sse_frames(client.post(f"/api/sessions/{sid}/engineer", json={"question": "q"}).text)
+
+    assert [f["type"] for f in frames][-1] == "done"
+    assert not [f for f in frames if f["type"] == "title"]
+    threads = client.get(f"/api/sessions/{sid}/threads").json()
+    assert threads[0]["title"] == ""
+
+
+def test_followup_does_not_rename_thread(client, configured, monkeypatch):
+    """Тема считается один раз. Дозапрос её не пересчитывает — иначе пункт в
+    списке переименовывается под руками, а на каждый вопрос уходит лишний вызов."""
+    _use_script(monkeypatch, [TextChunk("Первый разбор.")], [TextChunk("Тема первая")])
+    sid = _first_session_id(client)
+    first = _sse_frames(client.post(f"/api/sessions/{sid}/engineer", json={"question": "q1"}).text)
+    thread_id = first[-1]["thread_id"]
+
+    _use_script(monkeypatch, [TextChunk("Уточнение.")], [TextChunk("Тема вторая")])
+    frames = _sse_frames(client.post(f"/api/threads/{thread_id}/messages", json={"question": "q2"}).text)
+
+    assert frames[-1] == {"type": "done", "thread_id": thread_id}
+    threads = client.get(f"/api/sessions/{sid}/threads").json()
+    assert [t["title"] for t in threads if t["id"] == thread_id] == ["Тема первая"]
+
+
+def test_delete_thread(client, configured, monkeypatch):
+    """Удаление треда через DELETE /api/threads/{thread_id} стирает его из истории."""
+    _use_script(monkeypatch, [TextChunk("Тестовый разбор.")], [TextChunk("Тема для удаления")])
+    sid = _first_session_id(client)
+    first = _sse_frames(client.post(f"/api/sessions/{sid}/engineer", json={"question": "q1"}).text)
+    thread_id = first[-1]["thread_id"]
+
+    # Проверяем, что тред существует
+    assert client.get(f"/api/threads/{thread_id}").status_code == 200
+
+    # Удаляем тред
+    del_resp = client.delete(f"/api/threads/{thread_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json() == {"status": "ok", "deleted_thread_id": thread_id}
+
+    # Проверяем, что больше не найдется
+    assert client.get(f"/api/threads/{thread_id}").status_code == 404
+    threads = client.get(f"/api/sessions/{sid}/threads").json()
+    assert not any(t["id"] == thread_id for t in threads)
+
+    # Повторное удаление возвращает 404
+    assert client.delete(f"/api/threads/{thread_id}").status_code == 404
+

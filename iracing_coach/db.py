@@ -152,13 +152,15 @@ CREATE TABLE IF NOT EXISTS setups (
 ) WITHOUT ROWID;
 
 -- Тред разбора инженера. `dossier` — JSON ровно в том виде, что видела модель:
--- журнал для будущего обучения собирается именно отсюда.
+-- журнал для будущего обучения собирается именно отсюда. `title` — тема чата,
+-- считается по первому ответу и дальше не меняется (см. `ai.store.set_title`).
 CREATE TABLE IF NOT EXISTS ai_threads (
     id            INTEGER PRIMARY KEY,
     session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     provider      TEXT NOT NULL DEFAULT '',
     model         TEXT NOT NULL DEFAULT '',
     dossier       TEXT NOT NULL DEFAULT '',
+    title         TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -233,7 +235,7 @@ DEFAULT_DB_PATH = Path("data/iracing.db")
 # Поэтому форма схемы пронумерована, номер лежит в самом файле базы
 # (`PRAGMA user_version`), а расхождение — явная ошибка, а не пустой ответ.
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 """Форма схемы, которую ждёт этот код."""
 
 BASELINE_VERSION = 1
@@ -516,12 +518,26 @@ def _add_live_advice(conn: sqlite3.Connection) -> None:
     conn.executescript(_LIVE_ADVICE_V6)
 
 
+def _add_thread_title(conn: sqlite3.Connection) -> None:
+    """v6 -> v7: название треда инженера (`ai_threads.title`).
+
+    Как идентичность пилота в v4: колонка с дефолтом, ограничения таблицы не
+    меняются — перестройка не нужна, треды и их сообщения остаются на месте.
+    Проверка существующих колонок нужна не для красоты: `ALTER TABLE` на уже
+    добавленной колонке падает, а шаг обязан переживать повторный прогон.
+    Старые треды получают пустое название — его проставит первый же дозапрос.
+    """
+    if "title" not in _columns(conn, "ai_threads"):
+        conn.execute("ALTER TABLE ai_threads ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (2, "разметка поворотов на связку трасса+машина", _turns_to_car_scope),
     (3, "таблицы ИИ-слоя: setups, ai_threads, ai_messages", _add_ai_tables),
     (4, "идентичность пилота на sessions", _add_driver_identity),
     (5, "онлайн-слой: каталоги, профиль, колонки-связки", _add_webdata_tables),
     (6, "лог подсказок realtime-стратега: live_advice", _add_live_advice),
+    (7, "название треда инженера: ai_threads.title", _add_thread_title),
 )
 """Шаги «до какой версии» -> «что сделать», по возрастанию версии.
 

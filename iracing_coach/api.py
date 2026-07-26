@@ -12,7 +12,7 @@ import logging
 import queue
 import sqlite3
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
@@ -22,10 +22,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import db, profile as profile_mod, settings as app_settings
-from .ai import config as ai_config, dossier as ai_dossier, engineer, store
+from .ai import config as ai_config, dossier as ai_dossier, engineer, store, title as ai_title
 from .ai.facts import FactsError, SessionFacts
-from .ai.provider import Message, ProviderError
-from .metrics import ideal_lap_time, per_turn_delta
+from .ai.provider import LlmProvider, Message, ProviderError
+from .metrics import ideal_lap_time, per_turn_delta, per_turn_durations
 from .realtime import source as live_source
 from .realtime.engine import Engine
 from .traces import read_trace
@@ -445,6 +445,7 @@ def compare(lap: int, reference: int | None = None) -> dict:
     lap_trace_data = read_trace(target["trace_path"])
     ref_trace_data = read_trace(ref["trace_path"])
     curve = lap_trace_data["t"] - ref_trace_data["t"]
+    durations = per_turn_durations(lap_trace_data, turns, target["duration_s"])
     deltas = per_turn_delta(
         lap_trace_data, ref_trace_data, turns, target["duration_s"], ref["duration_s"]
     )
@@ -463,7 +464,12 @@ def compare(lap: int, reference: int | None = None) -> dict:
         "dist_pct": lap_trace_data["dist_pct"].tolist(),
         "delta": curve.tolist(),
         "per_turn": [
-            {"turn_no": number, "delta_s": value} for number, value in sorted(deltas.items())
+            {
+                "turn_no": number,
+                "lap_s": durations.get(number),
+                "delta_s": value,
+            }
+            for number, value in sorted(deltas.items())
         ],
     }
 
@@ -590,11 +596,37 @@ def _tool_frame(event: engineer.ToolInvoked) -> dict:
     return {"type": "tool", "name": event.name, "arguments": event.arguments}
 
 
+def _name_thread(
+    conn: sqlite3.Connection,
+    provider: LlmProvider,
+    thread_id: int,
+    messages: Sequence[Message],
+) -> str:
+    """Назвать тред по теме ответа; пустая строка — назвать не вышло.
+
+    Проверка «уже названо» здесь не дублирует ту, что в `store.set_title`: там
+    она бережёт записанное имя, тут — лишний вызов модели на каждом дозапросе.
+    Тема считается один раз, по первому разбору.
+    """
+    row = conn.execute("SELECT title FROM ai_threads WHERE id = ?", (thread_id,)).fetchone()
+    if row is None or row["title"]:
+        return ""
+    answer = next(
+        (m.text for m in reversed(messages) if m.role == "assistant" and m.text.strip()),
+        "",
+    )
+    name = ai_title.compose(provider, answer)
+    if name:
+        store.set_title(conn, thread_id, name)
+    return name
+
+
 def _engineer_stream(
     conn: sqlite3.Connection,
     thread_id: int,
     events: Iterator[engineer.EngineerEvent],
     save_from: int,
+    provider: LlmProvider,
 ) -> Iterator[str]:
     """Перевести события инженера в кадры SSE, на `Done` сохранить новый хвост.
 
@@ -613,6 +645,12 @@ def _engineer_stream(
             elif isinstance(event, engineer.Done):
                 store.save_messages(conn, thread_id, event.messages[save_from:])
                 yield _sse({"type": "done", "thread_id": thread_id})
+                # Имя треда считается ПОСЛЕ `done`: это ещё один поход к модели,
+                # и до него ответ уже дорисован. Иначе готовый разбор лишнюю
+                # секунду висит под спиннером ради подписи в списке слева.
+                name = _name_thread(conn, provider, thread_id, event.messages)
+                if name:
+                    yield _sse({"type": "title", "thread_id": thread_id, "title": name})
     except Exception as exc:  # noqa: BLE001 — обрыв стрима не должен ронять сервер
         log.exception("сбой стрима инженера (тред %s)", thread_id)
         yield _sse({"type": "error", "detail": str(exc)})
@@ -663,7 +701,7 @@ def engineer_session(session_id: int, body: EngineerAsk | None = None) -> Stream
     events = engineer.run(provider, facts, dossier_text, question or None, cfg.max_tool_rounds)
     # Первый разбор сохраняем целиком (в т.ч. первую строку user с досье).
     return StreamingResponse(
-        _engineer_stream(conn, thread_id, events, save_from=0),
+        _engineer_stream(conn, thread_id, events, save_from=0, provider=provider),
         media_type="text/event-stream",
     )
 
@@ -697,7 +735,7 @@ def thread_message(thread_id: int, body: EngineerAsk) -> StreamingResponse:
     events = engineer.continue_thread(provider, facts, history, question, cfg.max_tool_rounds)
     # Старую историю не переписываем — сохраняем только новый хвост.
     return StreamingResponse(
-        _engineer_stream(conn, thread_id, events, save_from=len(history)),
+        _engineer_stream(conn, thread_id, events, save_from=len(history), provider=provider),
         media_type="text/event-stream",
     )
 
@@ -730,7 +768,7 @@ def list_session_threads(session_id: int) -> list[dict]:
         return [
             dict(row)
             for row in conn.execute(
-                "SELECT t.id, t.session_id, t.provider, t.model, t.created_at,"
+                "SELECT t.id, t.session_id, t.provider, t.model, t.created_at, t.title,"
                 " (SELECT COUNT(*) FROM ai_messages m WHERE m.thread_id = t.id) AS message_count"
                 " FROM ai_threads t WHERE t.session_id = ? ORDER BY t.id DESC",
                 (session_id,),
@@ -745,7 +783,7 @@ def list_track_car_threads(track_id: int, car_id: int) -> list[dict]:
         return [
             dict(row)
             for row in conn.execute(
-                "SELECT t.id, t.session_id, t.provider, t.model, t.created_at,"
+                "SELECT t.id, t.session_id, t.provider, t.model, t.created_at, t.title,"
                 " s.started_at, s.session_type,"
                 " (SELECT COUNT(*) FROM ai_messages m WHERE m.thread_id = t.id) AS message_count"
                 " FROM ai_threads t"
@@ -755,6 +793,20 @@ def list_track_car_threads(track_id: int, car_id: int) -> list[dict]:
                 (track_id, car_id),
             )
         ]
+
+
+@app.delete("/api/threads/{thread_id}")
+def delete_thread(thread_id: int) -> dict:
+    """Удаляет тред ИИ-инженера вместе с его сообщениями."""
+    with _conn() as conn:
+        thread = conn.execute("SELECT id FROM ai_threads WHERE id = ?", (thread_id,)).fetchone()
+        if thread is None:
+            raise HTTPException(404, "тред не найден")
+        conn.execute("DELETE FROM ai_messages WHERE thread_id = ?", (thread_id,))
+        conn.execute("DELETE FROM ai_threads WHERE id = ?", (thread_id,))
+        conn.commit()
+    return {"status": "ok", "deleted_thread_id": thread_id}
+
 
 
 
@@ -1075,24 +1127,24 @@ _NO_STORE = {"Cache-Control": "no-store"}
 _REVALIDATE = {"Cache-Control": "no-cache"}
 
 
-def _page(name: str) -> FileResponse:
-    """Отдать страницу из `web/` так, чтобы браузер не показывал старую версию."""
+DIST_DIR = WEB_DIR / "dist"
+
+
+def _page(name: str = "index.html") -> FileResponse:
+    """Отдать собранное SPA приложение (`dist/index.html`)."""
+    if (DIST_DIR / "index.html").exists():
+        return FileResponse(DIST_DIR / "index.html", headers=_REVALIDATE)
     return FileResponse(WEB_DIR / name, headers=_REVALIDATE)
 
 
 @app.get("/profile")
 def profile_page() -> Response:
-    """Страница профиля пилота — за входом.
-
-    Гейт стоит на странице, а не на `/api/profile`: сама сводка считается по
-    локальной базе и учётки не требует, но профиль — это «кто я в iRacing»,
-    и показывать его анониму нечестно. Редирект серверный, потому что ссылку
-    в навигации можно обойти набором `/profile` руками; `next` возвращает
-    пилота туда, куда он шёл.
-    """
+    """Страница профиля пилота — за входом."""
     if not webdata_auth.has_credentials():
         return RedirectResponse("/?next=/profile", status_code=307,
                                 headers=_NO_STORE)
+    if (DIST_DIR / "index.html").exists():
+        return FileResponse(DIST_DIR / "index.html", headers=_NO_STORE)
     return FileResponse(WEB_DIR / "profile.html", headers=_NO_STORE)
 
 
@@ -1156,27 +1208,34 @@ def auth_status() -> dict:
 
 @app.get("/")
 def login_page() -> FileResponse:
-    """Вход — с него открывается сайт. Форма шлёт `POST /api/auth/login`.
-
-    Вход не обязателен: ссылка «без входа» уводит на ту же `/main`, потому что
-    локальный анализ учётки не требует. Сюда же разворачивает гейт `/profile`,
-    добавляя `?next=`.
-    """
-    return _page("login.html")
+    return _page("index.html")
 
 
 @app.get("/main")
 def main_page() -> FileResponse:
-    """Развилка после входа: разбор прошлых сессий или живая телеметрия."""
-    return _page("main.html")
+    return _page("index.html")
 
 
 @app.get("/analysis")
 def analysis() -> FileResponse:
-    """Дашборд разбора кругов. Данные тянет теми же /api/* ручками, открывается
-    без учётки — учётка нужна только онлайн-обогащению (каталог, синк)."""
-    return _page("analysis.html")
+    return _page("index.html")
 
 
-if WEB_DIR.exists():
-    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+@app.get("/live")
+def live_page_route() -> FileResponse:
+    return _page("index.html")
+
+
+@app.get("/settings")
+def settings_page_route() -> FileResponse:
+    return _page("index.html")
+
+
+if (DIST_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=DIST_DIR / "assets"), name="assets")
+
+if DIST_DIR.exists():
+    app.mount("/static", StaticFiles(directory=DIST_DIR), name="static")
+
+
+

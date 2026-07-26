@@ -48,6 +48,26 @@ def save_messages(conn: sqlite3.Connection, thread_id: int, messages: Sequence[M
     conn.commit()
 
 
+def set_title(conn: sqlite3.Connection, thread_id: int, title: str) -> None:
+    """Записать тему треда — один раз, при первом ответе.
+
+    Условие «ещё не названо» стоит в самом `UPDATE`, а не в вызывающем коде:
+    дозапросы идут по тому же треду, и каждый мог бы переименовать чат под свою
+    реплику — пилот увидел бы, как ветка в списке меняет название под ним.
+    Проверка на стороне вызова разъехалась бы между HTTP-ручкой и CLI, а
+    `store.py` — единственная пишущая точка слоя. Пустая тема не записывается
+    вовсе: она не название, а лишь заняла бы место настоящему.
+    """
+    title = title.strip()
+    if not title:
+        return
+    conn.execute(
+        "UPDATE ai_threads SET title = ? WHERE id = ? AND title = ''",
+        (title, thread_id),
+    )
+    conn.commit()
+
+
 def load_history(conn: sqlite3.Connection, thread_id: int) -> list[Message]:
     """Сплющенная история треда для дозапроса: только текстовые ходы user/assistant.
 

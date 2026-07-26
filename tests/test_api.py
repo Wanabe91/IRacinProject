@@ -216,13 +216,17 @@ def test_analysis_page_does_not_use_python_only_names():
     """Разметка не должна ссылаться на питоновские константы.
 
     `DEFAULT_QUESTION` — имя из `ai/engineer.py`; в браузере его нет, и обращение
-    к нему валит `loadThread` с `ReferenceError`. Ошибка ловится общим `catch`
-    и выглядит как «не удалось загрузить чат», то есть как сбой сети, а не как
-    опечатка в скрипте.
+    к нему валит `loadThread` с `ReferenceError`.
     """
     from pathlib import Path
 
-    page = (Path(__file__).resolve().parents[1] / "web" / "analysis.html").read_text("utf-8")
+    root = Path(__file__).resolve().parents[1]
+    legacy_file = root / "web" / "analysis.html"
+    if legacy_file.exists():
+        page = legacy_file.read_text("utf-8")
+    else:
+        page = (root / "frontend" / "src" / "entities" / "ai-engineer" / "model" / "aiEngineerStore.ts").read_text("utf-8")
     assert "DEFAULT_QUESTION" not in page
+
 
 

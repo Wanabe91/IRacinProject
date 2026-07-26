@@ -53,6 +53,24 @@ def per_turn_delta(
     return result
 
 
+def per_turn_durations(
+    lap_trace: dict[str, np.ndarray],
+    turns: list[Turn],
+    lap_duration: float,
+) -> dict[int, float]:
+    """Время прохождения каждого участка поворота на круге (в секундах)."""
+    points = lap_trace["dist_pct"].size
+    ordered = sorted(turns, key=lambda turn: turn.start_pct)
+    marks = [to_index(turn.start_pct, points) for turn in ordered]
+
+    result: dict[int, float] = {}
+    for position, turn in enumerate(ordered):
+        start = marks[position]
+        end = marks[(position + 1) % len(marks)]
+        result[turn.number] = segment_duration(lap_trace["t"], lap_duration, start, end)
+    return result
+
+
 def _split_points(turns: list[Turn], points: int) -> list[int]:
     """Точки разреза круга — входы в повороты.
 

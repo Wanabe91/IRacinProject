@@ -2,7 +2,13 @@ import numpy as np
 import pytest
 
 from iracing_coach.grid import sample_intervals, segment_duration, segment_indices
-from iracing_coach.metrics import delta_curve, ideal_lap_time, lap_metrics, per_turn_delta
+from iracing_coach.metrics import (
+    delta_curve,
+    ideal_lap_time,
+    lap_metrics,
+    per_turn_delta,
+    per_turn_durations,
+)
 from iracing_coach.metrics.lap import count_steering_reversals
 from iracing_coach.turns import Turn
 
@@ -46,6 +52,12 @@ def test_segment_duration_wraps_across_the_line():
 def test_sample_intervals_close_the_lap():
     t = np.linspace(0.0, 99.9, POINTS)
     assert sample_intervals(t, 100.0).sum() == pytest.approx(100.0)
+
+
+def test_per_turn_durations_sums_to_lap_duration():
+    trace = _trace(lap_time=100.0)
+    durations = per_turn_durations(trace, _turns(), 100.0)
+    assert sum(durations.values()) == pytest.approx(100.0, abs=1e-3)
 
 
 def test_per_turn_delta_sums_to_the_lap_delta():
