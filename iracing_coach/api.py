@@ -804,11 +804,33 @@ def _get_live_engine() -> Engine:
                 log.error("live_advice недоступен (схема БД): %s — подсказки не логируются", exc)
                 conn.close()
                 channel = NullChannel()
+
+            # Соединение под эталон — СВОЁ, не общее с TextChannel: тот пишется
+            # ещё и из воркера LLM, а одно sqlite-соединение, используемое двумя
+            # потоками разом, рано или поздно даёт сбой.
+            from .realtime.reference import NullReferences, SqliteReferences
+
+            references = NullReferences()
+            ref_conn = None
+            try:
+                ref_conn = db.connect(
+                    db.DEFAULT_DB_PATH, ensure_schema=False, check_same_thread=False
+                )
+                db.check_version(ref_conn)
+                references = SqliteReferences(ref_conn)
+            except (db.SchemaError, sqlite3.Error) as exc:
+                # Живая дельта — не причина ронять /live: без эталона слот честно
+                # скажет «нет эталона», а поток телеметрии пойдёт как шёл.
+                log.error("live-дельта без эталона (база недоступна): %s", exc)
+                if ref_conn is not None:
+                    ref_conn.close()
+
             cfg_s = app_settings.load()
             _live = Engine(
                 live_source.IrsdkSource(),
                 channel=channel,
                 advisor=_build_advisor(),
+                references=references,
                 avg_laps=cfg_s.live_fuel_avg_laps,
                 margin_laps=cfg_s.live_fuel_margin_laps,
                 # 20 Гц: HUD показывает газ/тормоз/руль, и на 10 Гц они заметно
