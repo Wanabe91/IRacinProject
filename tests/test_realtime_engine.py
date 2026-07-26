@@ -304,7 +304,13 @@ def test_engine_computes_delta_against_provided_reference(race_ibt):
 
 def test_source_without_identity_degrades_to_no_ref(race_ibt):
     """Чужой источник (тестовый дублёр) может не знать про identity(). Это
-    «нет эталона», а не падение цикла чтения."""
+    «нет эталона», а не падение цикла чтения.
+
+    `_Refs.load` считает вызовы, а не бросает: `_load_reference` ловит
+    `Exception` вокруг всей ветки (включая сам `load`), так что бросок был бы
+    молча проглочен тем же `except`, и тест прошёл бы, даже если регрессия
+    заставила бы `load` вызываться без identity(). Счётчик проверяет ровно
+    то, что должно быть проверено — что `load` не звался вовсе."""
 
     class _Bare:
         reconnects = False
@@ -316,14 +322,20 @@ def test_source_without_identity_degrades_to_no_ref(race_ibt):
             yield from source.ReplaySource(race_ibt, interval_s=0.0).frames()
 
     class _Refs:
-        def load(self, identity):
-            raise AssertionError("не должно вызываться без identity()")
+        def __init__(self):
+            self.load_calls = 0
 
-    eng = Engine(_Bare(), telemetry_hz=10.0, references=_Refs())
+        def load(self, identity):
+            self.load_calls += 1
+            return None
+
+    refs = _Refs()
+    eng = Engine(_Bare(), telemetry_hz=10.0, references=refs)
     sub = eng.subscribe()
     eng.start()
     telemetry = [f for f in _drain(sub) if f["type"] == "telemetry"]
     assert telemetry and all(f["delta_state"] == "no_ref" for f in telemetry)
+    assert refs.load_calls == 0
 
 
 def test_broken_reference_provider_does_not_kill_the_loop(race_ibt):

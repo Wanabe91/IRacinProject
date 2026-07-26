@@ -24,9 +24,17 @@ from .source import Identity
 log = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Reference:
-    """Кривая эталона и его время круга."""
+    """Кривая эталона и его время круга.
+
+    `eq=False`: сгенерированный `__eq__` сравнил бы поля `np.ndarray` через
+    `==`, а тот на массиве возвращает массив, а не bool — `ValueError:
+    ambiguous truth value`. Заодно и `__hash__`, который `frozen=True` иначе
+    вывел бы из полей, упал бы `TypeError` (массивы нехэшируемы). Сейчас
+    `Reference` никто не сравнивает и не хеширует, но лучше явно запретить оба,
+    чем оставить сгенерированные методы, которые падают при первой попытке.
+    """
 
     dist_pct: np.ndarray
     t: np.ndarray
@@ -41,11 +49,11 @@ class ReferenceProvider(Protocol):
 class NullReferences:
     """Эталона нет и не будет: движок без базы (CLI-реплей) и тесты."""
 
-    def load(self, identity: Identity) -> Reference | None:  # noqa: D401
+    def load(self, identity: Identity) -> Reference | None:  # noqa: D401 — намеренно пусто
         return None
 
 
-def build_reference(dist_pct, t, lap_time_s: float) -> Reference:
+def build_reference(dist_pct: np.ndarray, t: np.ndarray, lap_time_s: float) -> Reference:
     """Собрать кривую, замкнув её точкой `(1.0, lap_time_s)`.
 
     Сетка `resample_lap` — `linspace(0, 1, 1000, endpoint=False)`, то есть

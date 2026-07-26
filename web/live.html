@@ -539,12 +539,25 @@
       },
       deltaNote() {
         if (!this.streaming) return 'ждём поток';
-        if (this.deltaState === 'no_ref') return 'нет эталона: импортируйте заезд на этой трассе и машине';
-        if (this.deltaState === 'warmup') return 'ждём линию старт-финиша';
-        if (this.deltaState === 'pit') return 'пит-круг';
+        if (this.deltaState === 'no_ref') {
+          // В no_ref ведут ПЯТЬ разных причин: SDK не готов, эталона для этой
+          // трассы+машины ещё нет в базе, битый Parquet, несовместимая схема
+          // БД, неразобранный session info (см. Engine._load_reference и
+          // SqliteReferences.load). В четырёх случаях из пяти совет
+          // «импортируйте заезд» уводит не туда, поэтому формулировка не
+          // называет причину как факт. Все пять путей пишутся в лог сервера —
+          // там и есть точная причина.
+          return 'нет эталона: возможно, нужен импорт заезда на этой трассе и машине — точная причина в логе сервера';
+        }
+        // ref_lap_s приходит уже в warmup и pit (см. DeltaFrame в realtime/delta.py) —
+        // эталон известен до пересечения линии и во время пит-круга, и подпись
+        // обязана это показывать, а не только в состоянии ok.
+        const refPart = this.refLap !== null ? `эталон ${this.lapTime(this.refLap)}` : '';
+        if (this.deltaState === 'warmup') return ['ждём линию старт-финиша', refPart].filter(Boolean).join(' · ');
+        if (this.deltaState === 'pit') return ['пит-круг', refPart].filter(Boolean).join(' · ');
         const parts = [];
         if (this.predictedLap !== null) parts.push(`выйдет ${this.lapTime(this.predictedLap)}`);
-        if (this.refLap !== null) parts.push(`эталон ${this.lapTime(this.refLap)}`);
+        if (refPart) parts.push(refPart);
         return parts.join(' · ');
       },
       // Нормируем по окну, а не по абсолютной шкале: разброс кругов — доли
