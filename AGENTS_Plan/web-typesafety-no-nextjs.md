@@ -304,7 +304,9 @@ export type EngineerEvent =
 
 ## Этапы реализации
 
-### Этап 0 — Зафиксировать незакоммиченный рефакторинг (предусловие)
+### Этап 0 — Зафиксировать незакоммиченный рефакторинг (предусловие) ✅
+
+**Статус:** выполнен в ветке `New-web-and_garage_api`.
 
 **Цель:** чистая точка старта. Текущая рабочая копия содержит:
 
@@ -333,6 +335,21 @@ export type EngineerEvent =
 - `uv run uvicorn iracing_coach.api:app --port 8712` поднимается, `/`, `/main`,
   `/analysis`, `/live`, `/settings`, `/profile` открываются и работают
   (ручная проверка).
+
+**Фактический результат (commit `b4a7053`):**
+- pytest: **323 passed, 8 skipped** (43 c), без регрессий.
+- 5 смысловых коммитов на ветке `New-web-and_garage_api`:
+  1. `290c162 chore(idea)` — uv-SDK rename (IDE-дрейф, не относится к плану,
+     изолирован в отдельный коммит).
+  2. `257f8ea feat(api)` — `GZipMiddleware` + `_cache_static` middleware +
+     новый тест `test_static_assets_are_cached_but_not_immutable`.
+  3. `5ca8b77 refactor(web)` — вынос inline-JS пяти Vue-страниц в
+     `web/app/{analysis,live,login,profile,settings}.js` (−1275 строк в HTML,
+     +1292 в JS-модулях).
+  4. `1cdb330 perf(web)` — preload двух базовых шрифтов в `main.html`.
+  5. `b4a7053 docs(plan)` — сам этот план в `AGENTS_Plan/`.
+- Ручная проверка сервером/страницами оставлена пользователю — статически все
+  компоненты на месте (middleware в `api.py`, JS в `/static/app/`, preload).
 
 ### Этап 1 — Pydantic Response-модели в `api.py`
 
