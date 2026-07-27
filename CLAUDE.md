@@ -31,6 +31,8 @@ uv run iracing-coach import [путь]         # импорт .ibt (файл и�
 uv run iracing-coach analyse               # пересчитать повороты/эталоны/подсказки без нового импорта
 uv run iracing-coach stats                 # сводка по базе
 uv run iracing-coach sync                   # синхронизировать онлайн-кэш iRacing (нужна учётка)
+uv run iracing-coach gen-types              # перегенерировать web/api-types.d.ts из pydantic Response-моделей
+uv run pyright web/app                      # проверка типов фронта (strict; pyright ставится через uv, без npm)
 uv run uvicorn iracing_coach.api:app --reload --port 8712   # HTTP API + дашборд (см. .claude/launch.json)
 ```
 
@@ -163,6 +165,55 @@ FastAPI отдаёт JSON под `/api/*` и собранный SPA из `web/di
 проверки оно уезжает дальше как данные. 404 гасится где применимо, всё остальное показывается баннером.
 
 ### Фронтенд: Vite + Vue 3 SPA ([frontend/](frontend/))
+### Response-модели и TypeScript-типы ([api_models/](iracing_coach/api_models/), [codegen.py](iracing_coach/codegen.py))
+
+Каждая ручка `api.py` с dict/list[dict]-ответом несёт `response_model=` —
+OpenAPI на `/api/docs` показывает реальные ответы, а не «объект неизвестной
+формы». Модели живут в пакете `iracing_coach/api_models/` (6 подмодулей по
+группам ручек: метрики, сессии, повороты, инженер, настройки, auth/live),
+`__init__.py` реэкспортирует все 45 имён через `__all__`. Входные
+pydantic-модели (`ImportRequest`, `TurnEdit`, `LoginBody` и т.д.) остались
+в `api.py` — это Response-этап, не реорганизация входных схем.
+
+`uv run iracing-coach gen-types` перегенерирует `web/api-types.d.ts` из
+этих моделей — контракт, по которому фронт тайпается в редакторе (JSDoc
+`@typedef {import('/static/api-types').X}` + `// @ts-check`). Файл
+коммитится; снапшот-тест `tests/test_codegen.py` падает, если модели и
+`.d.ts` рассинхронизировались — после любой правки `api_models/` надо
+перегенерировать и закоммитить `.d.ts`.
+
+Генератор самописный, без `pydantic-to-typescript`/`json2ts` (npm): тот
+пакет под капотом зовёт Node, что ломает инвариант `uv sync` как
+единственной установки. Рендерер обходит `model_json_schema()` (чистый
+pydantic v2) и пишет `interface`-ы с сортировкой по имени модели —
+идемпотентно, порядок полей внутри interface = порядок определения модели.
+SSE-кадры (`EngineerEvent`, `LiveFrame`) описаны в нижнем блоке `.d.ts`
+вручную: стримы отдают `dict` напрямую через `_sse()`, pydantic их не
+знает, и в OpenAPI их нет.
+
+**Сознательное отклонение от строгого 1:1**: опциональные поля моделей
+(`ProviderView.error`, `ProfileResponse.career`, `reference_lap_id` без
+эталона и т.п.) после постановки `response_model=` сериализуются как
+`null` даже в ok-ветках, где раньше их не было. `exclude_none` не подходит
+глобально (убрал бы легитимные `None`). В TypeScript это даёт `T | null`
+вместо `T | undefined` — фронт с optional chaining обрабатывает их
+идентично, но при желании фиксится точечно. `TurnNoteRow.created_at` —
+`string`, не `datetime` (sqlite хранит дату через пробел, не ISO).
+
+**Проверка типов фронта в CI** — `uv run pyright web/app` (strict,
+конфиг в `pyrightconfig.json`). `pyright` ставится через
+`uv add --dev pyright` и тянет `nodeenv` — Node под капотом ставится
+сам, без отдельной `npm install`, поэтому инвариант `uv sync` как
+единственной установки не нарушается: пользователь не видит второго
+тулчейна, только `uv run pyright web/app` как еще одну проверку рядом с
+`uv run pytest`. `web/app/*.js` тайпятся через `// @ts-check` + JSDoc
+`@typedef {import('/static/api-types').X}`; `paths /static/*` в
+`tsconfig.json` резолвит импорты к `web/api-types.d.ts`. Команда не
+блокирует основной `pytest` — это отдельный шаг; снапшот `.d.ts`
+(`tests/test_codegen.py`) страхует контракт даже без pyright.
+
+
+### Фронтенд: Vue без сборки ([web/](web/))
 
 Фронтенд собран в Vite 8 + Vue 3 (SFC `<script setup lang="ts">`) + Pinia 4 + vue-router 4 + TypeScript.
 Результат сборки отдаётся из `web/dist`.
@@ -259,6 +310,55 @@ bearer-токена: сам SDK 1.4.4 никакого OAuth не делает, 
 анализ (`import`/`analyse`/`stats` без сетевой строки, дашборд `/analysis`) от
 этого слоя не зависит вовсе и продолжит работать, даже если online-доступ
 кончится насовсем.
+
+### Онлайн-слой: garage61/ ([garage61/](iracing_coach/garage61/))
+
+`garage61/` — второй онлайн-источник рядом с `webdata/`, по тому же инварианту:
+ядро (`ingest.py`, `ibt.py`) и `api.py` его не импортируют на уровне модулей
+(импортируют только `from .garage61 import auth as garage61_auth`, как
+`webdata_auth`), а `garage61api` подгружается лениво изнутри `client.py`.
+Проверяет `tests/test_garage61_isolation.py` — зеркало `test_webdata_isolation.py`.
+
+Главная ценность слоя — **внешние эталоны**: сегодня коуч сравнивает круг только
+с собственным лучшим, а Garage61 даёт телеметрии кругов тиммейтов/друзей под
+сопоставимыми условиями, и коуч становится полезным с первого дня. Три потока
+ценности: community-эталоны (лучший круг тиммейта как `refs.kind='community'`),
+статистика пилота (`me/statistics` в `garage61_profile`), чужие сетапы под связку
+(`community_setups`, ранжированные по близости условий к текущей сессии).
+
+**OAuth — authorization_code + PKCE** (RFC 7636), а не iRacing-овский
+`password_limited`: браузер пилота уходит на `garage61.net/api/oauth/authorize`,
+возвращается на `/api/garage61/callback`. `code_verifier`/`state` живут в
+кратковременном in-memory кэше процесса (`auth._pkce`, TTL 300 с); на диск их
+писать нельзя (verifier — половина секрета PKCE). Маскировки секрета НЕТ
+(standard OAuth, в отличие от iRacing `base64(sha256(...))`). CLI-only вход
+(`garage61 login`) — out-of-band: печатает URL, читает `code` из stdin, обмен тем
+же `oauth.exchange_code` (риск R1 — смягчён). `invalid_grant` → стирает refresh и
+`None`; сеть → `None` без чистки (мягкая деградация, как `webdata`).
+
+**Источником кругов идут только чужие** (`drivers=['following']` без `'me'`):
+мои круги на Garage61 дублируют локальный `best` и не несут ценности. Если
+faster-than-me нет среди following/тимейтов — фича молча спит. Сетапы — топ-N под
+связку с условиями (температура/влажность/топливо круга-источника), и
+AI-инженер получает ранжированный по близости условий список через инструмент
+`community_setup`, а не один «самый быстрый» (сетап зависит от условий).
+
+**Схема v7** (аддитивная миграция): `community_laps` (топ-N чужих кругов,
+`g61_lap_id` UNIQUE, не в `laps`/`sessions` — иначе замутятся списки и сводка),
+`garage61_profile` (синглтон `id=1`, JSON-снимок), `community_setups`, и две
+колонки `refs.lap_time`/`duration_s` (nullable — у best дублируют `laps`, у
+community единственный источник времени, т.к. `lap_id=NULL`). `compare`/`ideal`
+читают эталон **только из `refs`** (R6 — унификация пути: не джойнят `laps` для
+эталона). Ресемплинг CSV (`csv.resample`) — зеркало `laps.resample_lap`, но без
+Lap-объекта: нормирование `dist_pct` на собственный `LapDist.max()` (R5 —
+эффективная длина круга и `length_m` из каталога расходятся на пару метров).
+
+**Мягкая деградация на каждом уровне**: нет учётки / нет Pro-плана / нет сети /
+нет following под условия / мост ID не сработал — `fetch_top_n`/`fetch_setups`
+возвращают `0`, `auth.client()` отдаёт `None`, фича молчит, локальный анализ не
+страдает (зеркало контракта `webdata`). Регистрация OAuth-приложений Garage61
+открыта (в отличие от iRacing), поэтому `invalid_grant` здесь — конец онлайн-доступа
+до повторного входа, но не невосполнимая потеря.
 
 ### Windows-специфика
 

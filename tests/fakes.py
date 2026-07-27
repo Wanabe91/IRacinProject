@@ -69,3 +69,94 @@ class FakeIrClient:
     def lookup_licenses(self) -> list[dict]:
         self._log("lookup_licenses")
         return [{"license_group": 3, "group_name": "Class A"}]
+
+
+@dataclass
+class FakeG61Client:
+    """Подставной Garage61Client для тестов онлайн-слоя Garage61 (сеть не нужна).
+
+    Отдаёт заготовленные ответы и записывает вызовы. Имена методов повторяют
+    `garage61api.client.Garage61Client` (см. garage61/client._garage61_client).
+
+    Поля ``laps_data``/``csv_by_id``/``raise_on_laps`` позволяют настроить ответ
+    ``laps()`` и ``lap_csv()`` под конкретный сценарий: пустой список, несколько
+    кругов с разными временами, сетевая ошибка (эмуляция «нет Pro»).
+    """
+
+    token: str = ""
+    calls: list[str] = field(default_factory=list)
+    #: Ответ ``laps()`` по умолчанию — один круг; тест может переопределить.
+    laps_data: list[dict] = field(
+        default_factory=lambda: [{"id": "lap-1", "lapTime": 83.5}]
+    )
+    #: ``lap_csv(lap_id)`` по ``lap_id``; дефолт — минимальный валидный CSV.
+    csv_by_id: dict[str, str] = field(default_factory=dict)
+    #: Если выставлен — ``laps()`` поднимает это исключение (эмуляция сети/Pro).
+    raise_on_laps: Exception | None = None
+    #: Если выставлен — ``me_statistics()`` поднимает это исключение.
+    raise_on_stats: Exception | None = None
+    #: Ответ ``me_statistics()``; тест может переопределить под сценарий.
+    stats_data: list[dict] = field(
+        default_factory=lambda: [{"platform": "iracing", "cars": 1, "tracks": 1, "laps": 10}]
+    )
+    #: Каталоги для тестов моста по имени (``ids.name_match``).
+    cars_data: list[dict] = field(
+        default_factory=lambda: [{"id": 1, "name": "Skip Barber RT2000"}]
+    )
+    tracks_data: list[dict] = field(
+        default_factory=lambda: [{"id": 18, "name": "Okayama"}]
+    )
+
+    def _log(self, name: str) -> None:
+        self.calls.append(name)
+
+    def set_token(self, new_token: str) -> None:
+        self._log("set_token")
+        self.token = new_token
+
+    def me(self) -> dict:
+        self._log("me")
+        return {"id": "u-1", "firstName": "Test", "lastName": "Driver"}
+
+    def me_accounts(self, rating_history: bool = False) -> list[dict]:
+        self._log("me_accounts")
+        return [{"platform": "iracing", "id": "123456"}]
+
+    def me_statistics(self, date_start=None, date_end=None,
+                      cars=None, tracks=None) -> list[dict]:
+        self._log("me_statistics")
+        if self.raise_on_stats is not None:
+            raise self.raise_on_stats
+        return self.stats_data
+
+    def teams(self, **kwargs) -> list[dict] | dict:
+        self._log("teams")
+        return [{"id": "t-1", "name": "Test Team"}]
+
+    def car_groups(self) -> list[dict]:
+        self._log("car_groups")
+        return [{"id": 1, "name": "Skippy"}]
+
+    def cars(self) -> list[dict]:
+        self._log("cars")
+        return self.cars_data
+
+    def platforms(self) -> list[dict]:
+        self._log("platforms")
+        return [{"id": 1, "name": "iracing"}]
+
+    def tracks(self) -> list[dict]:
+        self._log("tracks")
+        return self.tracks_data
+
+    def laps(self, **kwargs) -> list[dict]:
+        self._log("laps")
+        if self.raise_on_laps is not None:
+            raise self.raise_on_laps
+        return self.laps_data
+
+    def lap_csv(self, lap_id: str) -> str:
+        self._log("lap_csv")
+        if lap_id in self.csv_by_id:
+            return self.csv_by_id[lap_id]
+        return "LapDist,SessionTime,Speed\n0,0,80\n4000,90,140\n"

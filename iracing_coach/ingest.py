@@ -335,11 +335,47 @@ def analyse(conn: sqlite3.Connection) -> dict[str, int]:
             # а не официальное время: они расходятся на первом круге гонки.
             ref_duration = float(reference["duration_s"])
             ref_lap_id = int(reference["id"])
+            # Локальный эталон: lap_time/duration_s дублируют laps, чтобы compare
+            # и ideal_lap читали эталон из refs единообразно (R6) — без join'а laps
+            # для best и без laps вовсе для community. INSERT OR REPLACE + UNIQUE
+            # (track_id, car_id, kind) => повторный analyse перезаписывает, не дублирует.
             conn.execute(
-                "INSERT OR REPLACE INTO refs (track_id, car_id, kind, lap_id, trace_path)"
-                " VALUES (?, ?, 'best', ?, ?)",
-                (track_id, car_id, ref_lap_id, reference["trace_path"]),
+                "INSERT OR REPLACE INTO refs"
+                " (track_id, car_id, kind, lap_id, trace_path, lap_time, duration_s)"
+                " VALUES (?, ?, 'best', ?, ?, ?, ?)",
+                (
+                    track_id,
+                    car_id,
+                    ref_lap_id,
+                    reference["trace_path"],
+                    float(reference["lap_time"]),
+                    ref_duration,
+                ),
             )
+
+            # Community-эталон: самый быстрый круг из community_laps связки.
+            # Переписываем на каждом analyse — sync мог прибавить/обновить круги,
+            # и refs обязан отражать текущую БД. lap_id=NULL: чужой круг не лежит
+            # в laps. Повороты НЕ переобнаруживаются — turns едины для связки.
+            community = conn.execute(
+                "SELECT lap_time, duration_s, trace_path FROM community_laps"
+                " WHERE track_id = ? AND car_id = ?"
+                " ORDER BY lap_time ASC LIMIT 1",
+                (track_id, car_id),
+            ).fetchone()
+            if community is not None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO refs"
+                    " (track_id, car_id, kind, lap_id, trace_path, lap_time, duration_s)"
+                    " VALUES (?, ?, 'community', NULL, ?, ?, ?)",
+                    (
+                        track_id,
+                        car_id,
+                        community["trace_path"],
+                        float(community["lap_time"]),
+                        float(community["duration_s"]),
+                    ),
+                )
 
             ref_turn_metrics = {
                 turn.number: turn_metrics(ref_trace, turn, ref_duration, length_m)

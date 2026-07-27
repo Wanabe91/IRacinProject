@@ -1,0 +1,6 @@
+{
+  "include": ["web/app"],
+  "exclude": ["web/vendor", "web/fonts"],
+  "typeCheckingMode": "strict",
+  "typeshedPath": "./web"
+}

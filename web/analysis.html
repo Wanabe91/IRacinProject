@@ -1,0 +1,1261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run Analysis — iRacing Coach</title>
+<!--
+  Разбор прошлых сессий по макету Claude Design (Run Analysis.dc.html).
+  Все числа приходят из /api/*; ничего синтетического на странице нет.
+
+  Vue 3 берётся локальной сборкой из web/vendor — ни npm, ни шага сборки:
+  `uv sync` остаётся единственной установкой проекта. Шаблон живёт прямо в
+  разметке, поэтому нужна полная сборка с компилятором, а не runtime-only.
+
+  Два отличия от макета, оба вынужденные:
+
+  * «2D Map» и «3D Render» показывают заглушку. Позиционного канала в трейсе
+    нет, а восстановить план трассы интегрированием курса не выходит: и YawRate,
+    и LatAccel дают за круг ~0.00 оборота вместо ±1.00 (при том что между собой
+    коррелируют на 0.99, т.е. кривизну ловят верно). Рисовать карту из этого
+    значило бы выдумывать геометрию.
+  * «Sectors» заменены на повороты: секторов в модели нет, а поворот — родная
+    единица этого анализатора (см. metrics/delta.py).
+
+  Нижний ряд — идеальный круг и метрики — в макете отсутствует. Он оставлен,
+  чтобы не потерять то, что уже умела прошлая версия страницы.
+-->
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/rajdhani-600-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts.css">
+<style>
+  :root {
+    --bg: #0a0a0a;
+    --ink: #f2f2f2;
+    --ink-2: #e8e8e8;
+    --ink-3: #b8b8b8;
+    --muted: #8a8a8a;
+    --good: #8fd89a;
+    --bad: #ff6b6b;
+    --accent: #ff2d2d;
+    --display: 'Rajdhani', 'Segoe UI Semibold', sans-serif;
+    --body: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+    --panel: linear-gradient(135deg, rgba(255,255,255,.04), rgba(255,255,255,.015));
+    --panel-strong: linear-gradient(135deg, rgba(255,255,255,.055), rgba(255,255,255,.02));
+    --edge: rgba(255,255,255,.09);
+  }
+
+  /* Кастомный тонкий тёмный скроллбар для всех блоков */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, .2);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, .14);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 45, 45, .4);
+  }
+
+  * {
+    margin: 0; padding: 0; box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, .14) rgba(0, 0, 0, .2);
+  }
+
+  body {
+    width: 100%;
+    min-height: 100vh;
+    background: var(--bg);
+    font-family: var(--body);
+    color: var(--ink-2);
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px;
+  }
+
+  /* Пока Vue не смонтировался, сырой шаблон показывать нельзя. */
+  [v-cloak] { display: none; }
+
+  a { color: #c9c9c9; text-decoration: none; }
+  a:hover { color: #eaeaea; }
+
+  /* ---------- верхняя панель ---------- */
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding: 14px 20px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255,255,255,.05), rgba(255,255,255,.02));
+    border: 1px solid var(--edge);
+  }
+
+  .topbar-left { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; min-width: 0; }
+
+  .back {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 2px;
+    color: #9c9c9c;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .page-label {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 3px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .stats { display: flex; align-items: center; gap: 30px; flex-wrap: wrap; }
+  .stat { text-align: center; }
+
+  .stat-label {
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .stat-value {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 16px;
+    white-space: nowrap;
+  }
+
+  .stat-value.big { font-weight: 700; font-size: 18px; }
+  .stat-value.good { color: var(--good); }
+  .stat-value.bad { color: var(--bad); }
+
+  /* Сегментный переключатель эталона сравнения (Local best / Community). */
+  .ref-selector {
+    display: inline-flex;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.14);
+    background: rgba(255,255,255,.03);
+  }
+
+  .ref-seg {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    background: transparent;
+    border: none;
+    padding: 7px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .15s ease, color .15s ease;
+  }
+
+  .ref-seg:hover:not(:disabled):not(.active) {
+    background: rgba(255,255,255,.05);
+    color: var(--ink);
+  }
+
+  .ref-seg.active {
+    background: rgba(255,45,45,.18);
+    color: #ff7a7a;
+  }
+
+  .ref-seg:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+  }
+
+  /* Бейдж community-сегмента в ideal-таблице. */
+  .g61-badge {
+    display: inline-block;
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: #ff7a7a;
+    background: rgba(255,45,45,.14);
+    border: 1px solid rgba(255,45,45,.35);
+    border-radius: 4px;
+    padding: 1px 5px;
+    vertical-align: middle;
+  }
+
+  /* Официальное время круга и время от линии до линии расходятся на первом
+     круге гонки — там в официальное входит старт с решётки. Дельта считается
+     по линии до линии, поэтому в таких случаях показываем и её. */
+  .stat-sub { font-size: 10px; color: var(--muted); margin-top: 1px; white-space: nowrap; }
+
+  select {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--ink-2);
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 8px;
+    padding: 6px 10px;
+    cursor: pointer;
+    max-width: 100%;
+  }
+
+  select:focus-visible { outline: 2px solid rgba(255,255,255,.5); outline-offset: 2px; }
+  option { background: #141414; color: var(--ink-2); }
+
+  /* Названия трасс длинные, поэтому селектору дана своя ширина — но зажатая
+     контейнером, иначе на узком экране он распирает страницу. */
+  #sessions { width: 380px; max-width: 100%; }
+
+  .import-btn {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 7px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    background: rgba(255, 255, 255, .05);
+    border: 1px solid rgba(255, 255, 255, .14);
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: all .15s ease;
+  }
+
+  .import-btn:hover:not(:disabled) {
+    background: rgba(255, 45, 45, .14);
+    border-color: rgba(255, 45, 45, .4);
+    color: #ff7a7a;
+  }
+
+  .import-btn:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+  }
+
+  .import-status {
+    font-size: 12px;
+    color: var(--good);
+    white-space: nowrap;
+  }
+
+  /* ---------- выбор круга ---------- */
+
+  .laps {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .laps-label {
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+
+  .lap-tab {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 14px;
+    padding: 6px 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    background: rgba(255,255,255,.03);
+    border: 1px solid rgba(255,255,255,.1);
+    color: var(--ink-3);
+    transition: border-color .15s ease, color .15s ease;
+  }
+
+  .lap-tab:hover { border-color: rgba(255,255,255,.3); color: var(--ink); }
+
+  .lap-tab[aria-pressed="true"] {
+    background: rgba(255,45,45,.14);
+    border-color: rgba(255,45,45,.4);
+    color: #ff7a7a;
+  }
+
+  /* Грязный круг в эталон не идёт — помечаем, чтобы выбор был осознанным. */
+  .lap-tab.dirty::after {
+    content: "•";
+    margin-left: 6px;
+    color: var(--bad);
+  }
+
+  /* Поломка, а не отсутствие данных: её видно поверх всего и без прокрутки. */
+  .error-banner {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--bad);
+    background: rgba(255, 107, 107, .12);
+    color: var(--bad);
+    font-family: var(--body);
+    font-size: 14px;
+  }
+
+  /* Не поломка — честная деградация: без учётки онлайн-каталог и профиль
+     недоступны, но локальные повороты/дельты ниже это не затрагивает. */
+  .info-banner {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(230, 181, 74, .5);
+    background: rgba(230, 181, 74, .1);
+    color: #e6b54a;
+    font-family: var(--body);
+    font-size: 14px;
+  }
+
+  /* ---------- панели ---------- */
+
+  .row { display: grid; gap: 14px; }
+  .row-2 { grid-template-columns: 1fr 1fr; }
+  .row-wide { grid-template-columns: 1.3fr 1fr; }
+
+  .panel {
+    border-radius: 14px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    padding: 16px;
+    min-width: 0;
+  }
+
+  .panel.accent { background: var(--panel-strong); border-color: rgba(255,255,255,.12); }
+
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+
+  .panel-title {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 3px;
+    color: #a8a8a8;
+    text-transform: uppercase;
+  }
+
+  .panel-title.lit { color: #cfcfcf; }
+  .panel-note { font-size: 11px; color: var(--muted); }
+
+  .title-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(255,45,45,.7);
+    flex: none;
+  }
+
+  .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .ramp { width: 70px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #555, #f2f2f2); }
+
+  /* Заглушка вместо карты: честнее пустой панели с причиной. */
+  .empty {
+    width: 100%;
+    aspect-ratio: 420 / 240;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-align: center;
+    padding: 16px;
+    border-radius: 10px;
+    background: radial-gradient(120% 120% at 50% 30%, rgba(255,255,255,.04), transparent);
+    border: 1px dashed rgba(255,255,255,.12);
+  }
+
+  .empty-head {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 14px;
+    letter-spacing: 1px;
+    color: #9c9c9c;
+  }
+
+  .empty-note { font-size: 12px; color: #6f6f6f; max-width: 34ch; line-height: 1.4; }
+
+  /* ---------- телеметрия ---------- */
+
+  .traces { display: flex; flex-direction: column; gap: 16px; }
+
+  .trace-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .trace-head .lead { color: var(--ink); }
+  .key { display: flex; align-items: center; gap: 5px; }
+  .key-line { width: 14px; height: 2px; background: var(--ink); display: inline-block; }
+  .key-dash { width: 14px; height: 0; border-top: 2px dashed var(--good); display: inline-block; }
+  .key-swatch { width: 12px; height: 8px; display: inline-block; border-radius: 2px; }
+
+  .chart { width: 100%; display: block; }
+
+  /* ---------- подсказки ---------- */
+
+  .suggestions { display: flex; flex-direction: column; gap: 8px; }
+
+  .suggestion {
+    display: grid;
+    grid-template-columns: 44px 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 11px 13px;
+    border-radius: 10px;
+    background: rgba(255,255,255,.025);
+    border: 1px solid rgba(255,255,255,.06);
+  }
+
+  .suggestion-turn {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+    color: #cfcfcf;
+    text-align: center;
+  }
+
+  .suggestion-advice { font-size: 14px; color: var(--ink-2); line-height: 1.3; }
+  .suggestion-detail { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .suggestion-loss {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 17px;
+    color: var(--bad);
+    white-space: nowrap;
+  }
+
+  /* ---------- повороты ---------- */
+
+  .turn-head,
+  .turn-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 8px 12px;
+    align-items: center;
+  }
+
+  .turn-head {
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    text-transform: uppercase;
+    padding: 0 8px 8px;
+  }
+
+  .turn-rows { display: flex; flex-direction: column; gap: 4px; }
+
+  .turn-row {
+    padding: 9px 8px;
+    border-radius: 8px;
+    background: rgba(255,255,255,.02);
+  }
+
+  .turn-name { font-size: 14px; color: #d0d0d0; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .turn-best { font-size: 14px; color: #9c9c9c; }
+
+  .turn-delta {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+  }
+
+  .tiles { display: flex; gap: 12px; margin-top: 14px; }
+
+  .tile {
+    flex: 1;
+    text-align: center;
+    padding: 12px;
+    border-radius: 10px;
+    background: rgba(255,255,255,.025);
+    border: 1px solid rgba(255,255,255,.06);
+  }
+
+  .tile-value {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 24px;
+    color: var(--ink);
+  }
+
+  .tile-value.good { color: var(--good); }
+
+  .tile-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  /* ---------- идеальный круг и метрики ---------- */
+
+  .seg-head,
+  .seg-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 8px 12px;
+    align-items: center;
+  }
+
+  .seg-head {
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    text-transform: uppercase;
+    padding: 0 8px 8px;
+  }
+
+  .seg-rows { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+  .seg-row { padding: 8px; border-radius: 8px; background: rgba(255,255,255,.02); font-size: 14px; }
+  .seg-source { font-size: 12px; color: var(--muted); }
+
+  .metrics { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; max-height: 300px; overflow-y: auto; }
+  .metric-key { font-size: 13px; color: #b0b0b0; }
+  .metric-val { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+
+  .placeholder { font-size: 13px; color: var(--muted); padding: 8px 0; }
+
+  /* ---------- инженер по сетапу ---------- */
+
+  .eng-toggle {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 8px;
+    padding: 6px 14px;
+    cursor: pointer;
+  }
+
+  .eng-toggle:hover { border-color: rgba(255,255,255,.3); color: var(--ink); }
+
+  .eng-body { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+
+  .eng-grid { display: grid; grid-template-columns: 1fr 1.5fr; gap: 18px; align-items: start; }
+
+  .eng-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+
+  .eng-btn {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #ffdada;
+    background: rgba(255,45,45,.16);
+    border: 1px solid rgba(255,45,45,.4);
+    border-radius: 8px;
+    padding: 8px 16px;
+    cursor: pointer;
+  }
+
+  .eng-btn:hover:not(:disabled) { background: rgba(255,45,45,.26); color: #fff; }
+  .eng-btn:disabled { opacity: .45; cursor: default; }
+
+  .eng-btn.secondary {
+    background: rgba(255,255,255,.04);
+    border-color: rgba(255,255,255,.14);
+    color: var(--ink-2);
+  }
+
+  .eng-btn.secondary:hover:not(:disabled) { background: rgba(255,255,255,.08); color: var(--ink); }
+
+  /* Строка активности инструмента: «инженер смотрит: tyre_detail corner=RR». */
+  .eng-activity { font-size: 12px; color: var(--muted); font-style: italic; min-height: 15px; }
+
+  /* pre-wrap: текст модели приходит фрагментами и несёт свои переносы строк. */
+  .eng-answer {
+    line-height: 1.6;
+    font-size: 14px;
+    color: var(--ink-2);
+    min-height: 22px;
+  }
+
+  .eng-answer .md-p { margin-bottom: 8px; }
+  .eng-answer .md-p:last-child { margin-bottom: 0; }
+  .eng-answer .md-h1, .eng-answer .md-h2, .eng-answer .md-h3 {
+    font-family: var(--display);
+    font-weight: 700;
+    color: #fff;
+    margin: 12px 0 6px 0;
+    letter-spacing: 0.5px;
+  }
+  .eng-answer .md-h1 { font-size: 16px; border-bottom: 1px solid var(--edge); padding-bottom: 4px; }
+  .eng-answer .md-h2 { font-size: 15px; color: #ff7a7a; }
+  .eng-answer .md-h3 { font-size: 14px; color: #cfcfcf; }
+  .eng-answer .md-ul, .eng-answer .md-ol { margin: 6px 0 10px 18px; padding-left: 4px; }
+  .eng-answer .md-li, .eng-answer .md-li-num { margin-bottom: 4px; }
+  .eng-answer .md-inline-code {
+    background: rgba(255, 255, 255, .08);
+    border: 1px solid rgba(255, 255, 255, .15);
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-family: monospace;
+    font-size: 13px;
+    color: #ff7a7a;
+  }
+  .eng-answer .md-codeblock {
+    background: rgba(0, 0, 0, .4);
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 8px 0;
+    overflow-x: auto;
+    font-family: monospace;
+    font-size: 13px;
+    color: #e8e8e8;
+  }
+  .eng-answer .md-quote {
+    border-left: 3px solid var(--accent);
+    background: rgba(255, 45, 45, .05);
+    padding: 6px 12px;
+    margin: 8px 0;
+    font-style: italic;
+    color: var(--ink-3);
+  }
+  .eng-answer strong { color: #fff; font-weight: 700; }
+  .eng-answer em { color: #cfcfcf; font-style: italic; }
+
+  .eng-answer .md-table-wrap {
+    overflow-x: auto;
+    margin: 10px 0;
+    border-radius: 8px;
+    border: 1px solid var(--edge);
+  }
+
+  .eng-answer .md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    text-align: left;
+  }
+
+  .eng-answer .md-table th {
+    background: rgba(255, 255, 255, .06);
+    color: var(--ink);
+    font-family: var(--display);
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, .12);
+  }
+
+  .eng-answer .md-table td {
+    padding: 7px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, .05);
+    color: var(--ink-2);
+  }
+
+  .eng-answer .md-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .eng-answer .md-table tr:nth-child(even) {
+    background: rgba(255, 255, 255, .015);
+  }
+
+  .eng-answer.streaming::after {
+    content: "▍";
+    color: var(--accent);
+    animation: eng-blink 1s steps(1) infinite;
+  }
+
+  @keyframes eng-blink { 50% { opacity: 0; } }
+
+  .eng-err { font-size: 13px; color: var(--bad); }
+
+  .eng-note { font-size: 13px; color: var(--muted); line-height: 1.4; }
+  .eng-note a { color: #ff7a7a; }
+
+  .eng-activity-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(255, 45, 45, .08);
+    border: 1px solid rgba(255, 45, 45, .25);
+  }
+
+  .eng-activity-text {
+    font-family: var(--display);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent-soft);
+    letter-spacing: .5px;
+  }
+
+  .eng-thinking-pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(255, 45, 45, .8);
+    animation: eng-pulse 1.2s ease-in-out infinite;
+    flex-shrink: 0;
+  }
+
+  @keyframes eng-pulse {
+    0%, 100% { transform: scale(0.8); opacity: 0.5; }
+    50% { transform: scale(1.3); opacity: 1; }
+  }
+
+  .thread-select {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--ink-2);
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 6px;
+    padding: 5px 8px;
+    cursor: pointer;
+    max-width: 220px;
+  }
+
+  .setup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .setup-search {
+    font-family: var(--body);
+    font-size: 12px;
+    color: var(--ink-2);
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: 6px;
+    padding: 3px 8px;
+    width: 130px;
+    transition: all .15s ease;
+  }
+
+  .setup-search:focus {
+    outline: none;
+    border-color: rgba(255, 45, 45, .4);
+    background: rgba(255, 255, 255, .07);
+  }
+
+  .eng-setup {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 380px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .setup-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .setup-group-title {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    padding: 2px 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, .08);
+    margin-bottom: 3px;
+  }
+
+  .setup-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 3px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    transition: background .15s ease;
+  }
+
+  .setup-row:hover {
+    background: rgba(255, 255, 255, .04);
+  }
+
+  .setup-key {
+    color: #a8a8a8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-right: 8px;
+  }
+
+  .setup-val {
+    color: #fff;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .eng-ask { display: flex; gap: 8px; margin-top: 12px; }
+
+  .eng-ask input {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--body);
+    font-size: 14px;
+    color: var(--ink-2);
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 8px;
+    padding: 8px 12px;
+  }
+
+  .eng-ask input:focus-visible { outline: 2px solid rgba(255,255,255,.4); outline-offset: 1px; }
+
+  @media (max-width: 900px) {
+    .row-2, .row-wide { grid-template-columns: 1fr; }
+    .eng-grid { grid-template-columns: 1fr; }
+    .stats { gap: 18px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="app" v-cloak>
+
+  <div class="error-banner" v-if="error">{{ error }}</div>
+
+  <div class="info-banner" v-if="showOfflineBanner">
+    Онлайн-каталог и профиль недоступны: регистрация OAuth2-приложений в iRacing
+    заморожена. Работаем по локальным данным — таблица поворотов и дельты ниже
+    считаются как обычно.
+  </div>
+
+  <!-- Community-эталон Garage61 — отдельная учётка, не iRacing: без входа
+       селектор community выключен. Подсказка ведёт в /settings, вход — OAuth. -->
+  <div class="info-banner" v-if="showCommunityBanner">
+    Community-эталон Garage61 недоступен: нужен вход (и Pro-план) в Garage61.
+    Сравнение идёт против локального лучшего круга. Войти можно в
+    <a href="/settings">настройках</a>.
+  </div>
+
+  <div class="topbar">
+    <div class="topbar-left">
+      <a class="back" href="/main">&larr; iRacing Coach</a>
+      <div class="page-label">Run Analysis</div>
+      <select id="sessions" v-model="sessionId" aria-label="Session">
+        <option v-for="s in sessions" :key="s.id" :value="s.id">
+          {{ s.track }} — {{ s.car }} — {{ s.session_type }} ({{ s.laps }})
+        </option>
+      </select>
+      <button
+        type="button"
+        class="import-btn"
+        :disabled="importing"
+        @click="runImport"
+        title="Импортировать файлы телеметрии (.ibt) из папки телеметрии в базу данных"
+      >
+        <span v-if="importing">Импорт...</span>
+        <span v-else>↻ Импорт DB</span>
+      </button>
+      <span v-if="importStatus" class="import-status">{{ importStatus }}</span>
+    </div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Circuit</div>
+        <div class="stat-value">{{ session ? session.track : '—' }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Car</div>
+        <div class="stat-value">{{ session ? session.car : '—' }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Lap Time</div>
+        <div class="stat-value big">{{ fmtTime(lap && lap.lap_time) }}</div>
+        <div class="stat-sub">{{ lineToLine }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Session Best</div>
+        <div class="stat-value big good">{{ fmtTime(session && session.best) }}</div>
+      </div>
+
+      <!-- Селектор эталона: Local best (локальный лучший круг) или Community
+           (внешний круг Garage61). Community доступен, только если для связки
+           есть community-эталон (lap_detail.reference_kind='community'); иначе
+           кнопка disabled с тултипом. Выбор перезагружает delta-кривую и
+           overlay скорости эталона (см. watch([lapId, refKind]) в analysis.js). -->
+      <div class="stat">
+        <div class="stat-label">Reference</div>
+        <div class="ref-selector" role="group" aria-label="Reference lap source">
+          <button type="button" class="ref-seg"
+                  :class="{ active: refKind === 'best' }"
+                  :aria-pressed="String(refKind === 'best')"
+                  title="Сравнить с локальным лучшим кругом этой связки"
+                  @click="refKind = 'best'">Local best</button>
+          <button type="button" class="ref-seg"
+                  :class="{ active: refKind === 'community' }"
+                  :disabled="!communityAvailable"
+                  :aria-pressed="String(refKind === 'community')"
+                  :title="communityTitle"
+                  @click="refKind = 'community'">Community</button>
+        </div>
+      </div>
+
+      <div class="stat">
+        <div class="stat-label">Losing</div>
+        <div class="stat-value big" :class="losingClass">{{ losing }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="laps">
+    <span class="laps-label">Lap</span>
+    <button
+      v-for="l in laps"
+      :key="l.id"
+      type="button"
+      class="lap-tab"
+      :class="{ dirty: !l.is_clean }"
+      :aria-pressed="String(l.id === lapId)"
+      :title="l.is_clean ? 'Clean · ' + fmtTime(l.lap_time) : 'Dirty' + (l.incidents ? ' · +' + l.incidents + 'x' : '')"
+      @click="lapId = l.id"
+    >{{ l.lap_no }}</button>
+  </div>
+
+  <!-- Ряд 1: обе панели макета держим, но честно пустыми — позиции в данных нет. -->
+  <div class="row row-2">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">2D Map · Racing Line</div>
+        <div class="legend"><span>Slow</span><span class="ramp"></span><span>Fast</span></div>
+      </div>
+      <div class="empty">
+        <div class="empty-head">Position telemetry required</div>
+        <div class="empty-note">
+          The stored traces carry speed and inputs but no car position.
+          Heading can't be integrated back either — YawRate and LatAccel both
+          accumulate ~0.00 turns per lap instead of ±1.00, so any outline drawn
+          here would be invented rather than measured.
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">3D Render · Lap Replay</div>
+        <div class="panel-note">Drag to orbit</div>
+      </div>
+      <div class="empty">
+        <div class="empty-head">Position telemetry required</div>
+        <div class="empty-note">
+          Needs track geometry and elevation; neither is among the channels this
+          project imports from <code>.ibt</code>.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ряд 2: скорость, педали и дельта — всё из /api/laps/{id}/trace и /api/compare. -->
+  <div class="panel">
+    <div class="panel-title" style="margin-bottom:12px">Car Telemetry · Lap Distance</div>
+    <div class="traces">
+      <div>
+        <div class="trace-head">
+          <span class="lead">Speed (km/h)</span>
+          <span class="key"><span class="key-line"></span>This lap</span>
+          <span class="key"><span class="key-dash"></span>{{ refLabel }}</span>
+        </div>
+        <svg class="chart" viewBox="0 0 1000 150" height="150" preserveAspectRatio="none">
+          <line v-for="g in [0.25, 0.5, 0.75]" :key="g"
+                x1="0" :y1="150 * g" x2="1000" :y2="150 * g"
+                stroke="rgba(255,255,255,.05)" stroke-width="1"/>
+          <path v-if="speedRefPath" :d="speedRefPath" fill="none" stroke="#8fd89a"
+                stroke-width="1.5" stroke-dasharray="5 5" opacity=".8" vector-effect="non-scaling-stroke"/>
+          <path v-if="speedPath" :d="speedPath" fill="none" stroke="#f2f2f2"
+                stroke-width="2" vector-effect="non-scaling-stroke"/>
+        </svg>
+      </div>
+      <div>
+        <div class="trace-head">
+          <span class="key"><span class="key-swatch" style="background:#8fd89a"></span>Throttle</span>
+          <span class="key"><span class="key-swatch" style="background:#ff6b6b"></span>Brake</span>
+        </div>
+        <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
+          <path v-if="throttlePath" :d="throttlePath" fill="rgba(143,216,154,.22)"
+                stroke="#8fd89a" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+          <path v-if="brakePath" :d="brakePath" fill="rgba(255,107,107,.22)"
+                stroke="#ff6b6b" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+        </svg>
+      </div>
+      <div>
+        <div class="trace-head">
+          <span class="lead">Delta to reference (s)</span>
+          <span>{{ deltaScale }}</span>
+        </div>
+        <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
+          <line v-if="deltaPath" x1="0" y1="55" x2="1000" y2="55" stroke="rgba(255,255,255,.18)" stroke-width="1"/>
+          <path v-if="deltaPath" :d="deltaPath" fill="none" stroke="#ff6b6b"
+                stroke-width="1.8" vector-effect="non-scaling-stroke"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ряд 3: подсказки коуча и разложение отставания по поворотам. -->
+  <div class="row row-wide">
+    <div class="panel accent">
+      <div class="panel-head" style="justify-content:flex-start;gap:8px;margin-bottom:14px">
+        <span class="title-dot"></span>
+        <div class="panel-title lit">Time Suggestions</div>
+      </div>
+      <div class="suggestions">
+        <div v-if="!findings.length" class="placeholder">
+          No findings — this is the reference lap, or losses are below threshold.
+        </div>
+        <div v-for="(f, i) in findings" :key="i" class="suggestion">
+          <span class="suggestion-turn">{{ f.turn_no == null ? '—' : 'T' + f.turn_no }}</span>
+          <div>
+            <div class="suggestion-advice">{{ f.message }}</div>
+            <div class="suggestion-detail">{{ f.rule_key }} · {{ f.severity }}</div>
+          </div>
+          <span class="suggestion-loss">{{ fmtDelta(f.time_loss_s) }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title" style="margin-bottom:12px">Turns &amp; Consistency</div>
+      <!-- Карта трассы (Task 14) — единственный намеренный внешний запрос
+           проекта: слои active/turns тянутся с CDN iRacing, см. спеку
+           "Осознанные отступления от прежних инвариантов". Стоит рядом с
+           таблицей поворотов, а не вместо неё. -->
+      <div style="display:flex;gap:14px;align-items:flex-start">
+        <div v-if="trackMap" class="track-map" style="position:relative;min-width:280px">
+          <img :src="trackMap.base + trackMap.layers.active" alt="track"
+               style="width:100%;display:block" loading="lazy">
+          <img :src="trackMap.base + trackMap.layers.turns" alt="turn numbers"
+               style="position:absolute;inset:0;width:100%" loading="lazy">
+        </div>
+        <div style="flex:1;min-width:0">
+          <div class="turn-head">
+            <span>Turn</span><span class="num">Best</span><span class="num">Delta</span>
+          </div>
+          <div class="turn-rows">
+            <div v-if="!turnRows.length" class="placeholder">{{ turnsPlaceholder }}</div>
+            <div v-for="t in turnRows" :key="t.turn_no" class="turn-row">
+              <span class="turn-name">Turn {{ t.turn_no }}</span>
+              <span class="turn-best num">{{ t.best == null ? '—' : fmtNum(t.best) }}</span>
+              <span class="turn-delta num" :style="{ color: t.delta_s > 0 ? 'var(--bad)' : 'var(--good)' }">
+                {{ fmtDelta(t.delta_s) }}
+              </span>
+            </div>
+          </div>
+          <div class="tiles">
+            <div class="tile"><div class="tile-value">{{ consistency }}</div><div class="tile-label">Consistency</div></div>
+            <div class="tile"><div class="tile-value">{{ topSpeed }}</div><div class="tile-label">Top km/h</div></div>
+            <div class="tile"><div class="tile-value good">{{ idealGain }}</div><div class="tile-label">Ideal gain</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ряд 4: сверх макета — то, что уже умела прошлая версия страницы. -->
+  <div class="row row-wide">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Ideal Lap</div>
+        <select v-model="idealScope" aria-label="Ideal lap scope">
+          <option value="all">All history · track + car</option>
+          <option value="session">This session</option>
+        </select>
+      </div>
+      <div class="panel-note" style="margin-bottom:12px">{{ idealSummary }}</div>
+      <div class="seg-head"><span>Turn</span><span class="num">Best</span><span class="num">Source</span></div>
+      <div class="seg-rows">
+        <div v-for="(s, i) in idealSegments" :key="i" class="seg-row">
+          <span>{{ s.turn_no == null ? '—' : 'Turn ' + s.turn_no }}</span>
+          <span class="num">{{ fmtNum(s.duration_s) }}</span>
+          <!-- Источник сегмента: локальный круг — #id, community — бейдж G61 +
+               имя пилота Garage61 (source_driver). См. IdealSegment в api-types. -->
+          <span class="seg-source num">
+            <template v-if="s.source_kind === 'community'">
+              <span class="g61-badge" :title="s.source_driver ? 'Garage61 · ' + s.source_driver : 'Garage61 community lap'">G61</span>{{ s.source_driver ? ' ' + s.source_driver : '' }}
+            </template>
+            <template v-else>#{{ s.source_lap_id }}</template>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title" style="margin-bottom:12px">Lap Metrics</div>
+      <div class="metrics">
+        <template v-for="(value, key) in metrics" :key="key">
+          <span class="metric-key">{{ key }}</span>
+          <span class="metric-val">{{ fmtNum(value, 4) }}</span>
+        </template>
+      </div>
+      <div v-if="!metricCount" class="placeholder">No metrics stored for this lap.</div>
+    </div>
+  </div>
+
+  <!-- Ряд 5: инженер по сетапу. Привязан к сессии, а не к кругу. Тред заводится
+       по кнопке, не при разворачивании — разбор стоит денег. -->
+  <div class="panel accent">
+    <div class="panel-head" style="margin-bottom:0">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="title-dot"></span>
+        <div class="panel-title lit">Race Engineer</div>
+      </div>
+      <button type="button" class="eng-toggle" @click="toggleEngineer">
+        {{ engineerOpen ? 'Свернуть' : 'Открыть' }}
+      </button>
+    </div>
+
+    <div v-if="engineerOpen" class="eng-body">
+      <div class="eng-grid">
+        <div>
+          <div class="setup-header">
+            <div class="panel-title">
+              Setup <span v-if="setup.length" class="panel-note">({{ filteredSetup.length }})</span>
+            </div>
+            <input
+              v-if="setup.length"
+              v-model="setupQuery"
+              type="text"
+              class="setup-search"
+              placeholder="Поиск по сетапу…"
+            >
+          </div>
+          <div v-if="setup.length" class="eng-setup">
+            <div v-for="(group, category) in groupedSetup" :key="category" class="setup-group">
+              <div class="setup-group-title">{{ category }}</div>
+              <div v-for="p in group" :key="p.path" class="setup-row">
+                <span class="setup-key" :title="p.path">{{ p.shortKey }}</span>
+                <span class="setup-val">{{ p.raw }}</span>
+              </div>
+            </div>
+            <div v-if="!filteredSetup.length" class="eng-note" style="padding:10px 0">
+              Ничего не найдено по запросу «{{ setupQuery }}».
+            </div>
+          </div>
+          <div v-else class="eng-note">
+            Сетап не считан из <code>.ibt</code>. Запусти <code>iracing-coach reparse</code>.
+          </div>
+        </div>
+
+        <div>
+          <div v-if="aiStatus && !aiStatus.configured" class="eng-note">
+            Инженер не подключён. Задай провайдера на <a href="/settings">странице настроек</a>.
+          </div>
+
+          <template v-else-if="aiStatus">
+            <div v-if="aiStatus.kind === 'anthropic' && !aiStatus.key_present" class="eng-err">
+              Ключ ({{ aiStatus.api_key_env || '—' }}) не найден в окружении сервера — разбор не запустится.
+            </div>
+
+            <div class="eng-actions">
+              <button type="button" class="eng-btn" :disabled="engineerBusy" @click="runEngineer">
+                {{ threadId ? 'Пересобрать' : 'Разобрать' }}
+              </button>
+              <select
+                v-if="trackThreads.length"
+                v-model="selectedThreadId"
+                class="thread-select"
+                aria-label="История чатов"
+                @change="switchThread"
+              >
+                <option v-for="t in trackThreads" :key="t.id" :value="t.id">
+                  {{ threadLabel(t) }}
+                </option>
+              </select>
+              <span class="panel-note">{{ aiStatus.kind }} · {{ aiStatus.model }}</span>
+            </div>
+
+            <div v-if="engineerRunning || loadingThread || toolActivity" class="eng-activity-bar">
+              <span class="eng-thinking-pulse"></span>
+              <span class="eng-activity-text">
+                {{ loadingThread ? 'Загрузка истории диалога…' : (toolActivity || 'Инженер размышляет над решением…') }}
+              </span>
+            </div>
+
+            <div class="eng-answer" :class="{ streaming: engineerRunning }" v-html="renderedEngineerText"></div>
+            <div v-if="engineerError" class="eng-err">{{ engineerError }}</div>
+
+            <div v-if="threadId" class="eng-ask">
+              <input
+                v-model="askText"
+                type="text"
+                placeholder="Спросить инженера…"
+                :disabled="engineerRunning"
+                @keyup.enter="askEngineer"
+              >
+              <button
+                type="button"
+                class="eng-btn secondary"
+                :disabled="engineerRunning || !askText.trim()"
+                @click="askEngineer"
+              >Спросить</button>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="/static/vendor/vue.global.prod.js" defer></script>
+<script src="/static/app/api.js" defer></script>
+<script src="/static/app/analysis.js" defer></script>
+</body>
+</html>

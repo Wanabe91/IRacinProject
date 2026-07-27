@@ -62,6 +62,10 @@ def _notes(facts: SessionFacts, args: dict) -> object:
     return facts.notes()
 
 
+def _community_setup(facts: SessionFacts, args: dict) -> object:
+    return facts.community_setup_references()
+
+
 _CORNER = {"type": "string", "enum": ["LF", "RF", "LR", "RR"]}
 _LAP = {"type": "integer", "description": "номер круга"}
 
@@ -93,6 +97,12 @@ TOOLS: tuple[Tool, ...] = (
              "other_session_id": {"type": "integer"}}}, _setup_diff),
     Tool("notes", "Заметки пилота по поворотам этой связки трасса+машина.",
          {"type": "object", "properties": {}}, _notes),
+    Tool("community_setup",
+         "Чужие сетапы под эту связку трасса+машина, ранжированные по близости"
+         " условий (температура трассы/воздуха, влажность) к текущей сессии."
+         " Каждый — со своим lap_time и условиями круга-источника. Выбери"
+         " ближайший по условиям и сравни с своим.",
+         {"type": "object", "properties": {}}, _community_setup),
 )
 
 _BY_NAME = {tool.name: tool for tool in TOOLS}

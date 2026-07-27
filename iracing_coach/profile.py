@@ -246,6 +246,26 @@ def career_snapshot(conn: sqlite3.Connection) -> dict | None:
         return None
 
 
+def garage61_section(conn: sqlite3.Connection) -> dict | None:
+    """Снимок статистики Garage61 из ``garage61_profile`` (синглтон id=1).
+
+    ``None`` — снимка нет (sync не запускали или Garage61 недоступен). Снимок
+    может быть пустым объектом после мягкой деградации ``fetch_profile``: тогда
+    вернётся dict, и фронт сам решит, показывать его или нет. Битый JSON (между
+    sync'ом и чтением файл подправили) — тоже None: лучше молчать, чем уронить
+    весь профиль.
+    """
+    row = conn.execute(
+        "SELECT snapshot FROM garage61_profile WHERE id = 1"
+    ).fetchone()
+    if row is None or not row["snapshot"]:
+        return None
+    try:
+        return json.loads(row["snapshot"])
+    except (json.JSONDecodeError, TypeError):
+        return None
+
+
 def build(conn: sqlite3.Connection) -> dict:
     """Полный профиль для страницы: офлайн-скиллы плюс онлайн-карьера, если есть."""
     return {
@@ -254,4 +274,5 @@ def build(conn: sqlite3.Connection) -> dict:
         "skills": skills(conn),
         "best_laps": best_laps(conn),
         "career": career_snapshot(conn),
+        "garage61": garage61_section(conn),
     }

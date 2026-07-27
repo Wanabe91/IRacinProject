@@ -13,7 +13,7 @@ from iracing_coach import db, ingest
 from iracing_coach.ai import config, dossier, engineer
 from iracing_coach.ai.facts import SessionFacts
 from iracing_coach.ai.provider import FakeProvider, Message, ProviderError, TextChunk, ToolCall
-from iracing_coach.ai.tools import run_tool
+from iracing_coach.ai.tools import run_tool, tool_specs, TOOLS
 
 CORNERS = ("LF", "RF", "LR", "RR")
 
@@ -117,6 +117,74 @@ def test_trace_tool_downsamples(facts):
     out = run_tool(facts, "trace", {"lap": lap_no, "channels": ["Speed"], "from_pct": 0.0, "to_pct": 1.0})
     assert len(out["dist_pct"]) <= 50
     assert "min" in out["Speed"] and "max" in out["Speed"]
+
+
+# -- инструмент community_setup ---------------------------------------------
+
+
+def test_community_setup_tool_is_registered():
+    """Инструмент community_setup есть в реестре TOOLS и в tool_specs()."""
+    assert any(t.name == "community_setup" for t in TOOLS)
+    specs = {s["name"]: s for s in tool_specs()}
+    assert "community_setup" in specs
+    # Без обязательных параметров — выбирает всю связку как есть.
+    assert specs["community_setup"]["parameters"] == {"type": "object", "properties": {}}
+
+
+def test_community_setup_tool_returns_empty_list_when_no_setups(facts):
+    """Без community_setups в БД инструмент отдаёт пустой список, не ошибку."""
+    out = run_tool(facts, "community_setup", {})
+    assert out == []
+
+
+def test_community_setup_tool_returns_setups(facts):
+    """С сетапом в БД инструмент отдаёт ранжированный список драйвер+lap_time."""
+    import json
+    facts._conn.execute(
+        "INSERT INTO community_setups"
+        " (track_id, car_id, g61_lap_id, driver_name, lap_time, setup_json, conditions)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            facts.track_id, facts.car_id, "lap-1", "Carol", 83.2,
+            json.dumps({"Tires.LF.Pressure": {"raw": "140 kPa", "value": 140.0}}),
+            json.dumps({"track_temp": 30.0}),
+        ),
+    )
+    facts._conn.commit()
+    out = run_tool(facts, "community_setup", {})
+    assert isinstance(out, list) and len(out) == 1
+    assert out[0]["driver_name"] == "Carol"
+    assert out[0]["lap_time"] == pytest.approx(83.2, abs=0.001)
+    assert out[0]["setup"]["Tires.LF.Pressure"]["value"] == 140.0
+
+
+# -- досье: секция community-сетапа -----------------------------------------
+
+
+def test_dossier_renders_community_setup_section_when_present(facts):
+    """Досье включает «Ориентир по сетапу (community)», когда community_setups есть."""
+    import json
+    facts._conn.execute(
+        "INSERT INTO community_setups"
+        " (track_id, car_id, g61_lap_id, driver_name, lap_time, setup_json, conditions)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            facts.track_id, facts.car_id, "lap-1", "Carol", 83.2,
+            json.dumps({}),
+            json.dumps({"track_temp": 30.0, "air_temp": 20.0}),
+        ),
+    )
+    facts._conn.commit()
+    text = dossier.render(dossier.build(facts))
+    assert "Ориентир по сетапу (community)" in text
+    assert "Carol" in text and "83.2" in text
+
+
+def test_dossier_community_setup_section_absent_when_empty(facts):
+    """Без community_setups секция тоже есть, но сообщает, что их нет."""
+    text = dossier.render(dossier.build(facts))
+    assert "Ориентир по сетапу (community)" in text
+    assert "нет community-сетапов" in text
 
 
 # -- цикл инженера на фейковом провайдере -------------------------------------

@@ -127,6 +127,12 @@ CREATE TABLE IF NOT EXISTS refs (
     lap_id        INTEGER REFERENCES laps(id) ON DELETE CASCADE,
     trace_path    TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Время круга эталона и длительность от линии до линии. Для best-эталона
+    -- дублирует laps.lap_time/duration_s, но у community-эталона (lap_id=NULL,
+    -- Этап 2) ссылаться на laps неоткуда — здесь путь чтения эталона унифицируется
+    -- (R6, Этап 3). Nullable: у старых best-записей до миграции v7 их нет.
+    lap_time      REAL,
+    duration_s    REAL,
     UNIQUE (track_id, car_id, kind)
 );
 
@@ -222,6 +228,49 @@ CREATE INDEX IF NOT EXISTS idx_laps_session ON laps(session_id);
 CREATE INDEX IF NOT EXISTS idx_findings_lap ON findings(lap_id);
 CREATE INDEX IF NOT EXISTS idx_turn_metrics_lap ON turn_metrics(lap_id);
 CREATE INDEX IF NOT EXISTS idx_ai_messages_thread ON ai_messages(thread_id);
+
+-- Топ-N community-кругов связки трасса+машина (v7): пул для ideal_lap и источник
+-- одиночного community-эталона. НЕ в laps/sessions — иначе замутятся списки и
+-- сводка. `trace_path` ведёт на `data/laps/garage61/<g61_lap_id>.parquet`;
+-- `conditions` — JSON температуры/погоды/топлива из ответа /laps.
+CREATE TABLE IF NOT EXISTS community_laps (
+    id           INTEGER PRIMARY KEY,
+    track_id     INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id       INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id   TEXT NOT NULL,
+    driver_name  TEXT NOT NULL DEFAULT '',
+    lap_time     REAL NOT NULL,
+    duration_s   REAL NOT NULL,
+    trace_path   TEXT NOT NULL,
+    conditions   TEXT NOT NULL DEFAULT '{}',
+    fetched_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
+
+-- Профиль пилота на Garage61 одним JSON-снимком (v7): набор полей будет расти,
+-- и гонять миграцию под каждое — та же боль, из-за которой метрики в длинном
+-- формате. Ключ жёстко = 1: учётка одна на базу.
+CREATE TABLE IF NOT EXISTS garage61_profile (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    snapshot   TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Сетапы community-кругов (v7): плоский JSON по каждому кругу, что видел
+-- Garage61. Здесь только регистрация (Этап 5 наполнит); bảng создаётся сейчас,
+-- чтобы свежая и мигрированная базы совпадали по форме.
+CREATE TABLE IF NOT EXISTS community_setups (
+    id          INTEGER PRIMARY KEY,
+    track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id      INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id  TEXT NOT NULL,
+    driver_name TEXT NOT NULL DEFAULT '',
+    lap_time    REAL NOT NULL,
+    setup_json  TEXT NOT NULL DEFAULT '{}',
+    conditions  TEXT NOT NULL DEFAULT '{}',
+    fetched_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
 """
 
 DEFAULT_DB_PATH = Path("data/iracing.db")
@@ -414,111 +463,7 @@ def _add_ai_tables(conn: sqlite3.Connection) -> None:
     """v2 -> v3: таблицы ИИ-слоя (сетап, треды, сообщения).
 
     Новые *таблицы*, в отличие от новых колонок, в существующей базе создаются
-    штатно: `CREATE TABLE IF NOT EXISTS` отработает и ничего не перестраивает.
-    Данные не трогаются — таблицы просто добавляются пустыми.
-    """
-    conn.executescript(_AI_TABLES_V3)
-
-
-# Колонки идентичности пилота, добавляемые к sessions на версии 4.
-_SESSION_IDENTITY_COLUMNS = (
-    ("driver_name", "TEXT NOT NULL DEFAULT ''"),
-    ("driver_custid", "INTEGER NOT NULL DEFAULT 0"),
-    ("irating", "INTEGER NOT NULL DEFAULT 0"),
-    ("license", "TEXT NOT NULL DEFAULT ''"),
-)
-
-
-def _add_driver_identity(conn: sqlite3.Connection) -> None:
-    """v3 -> v4: идентичность пилота на sessions (имя, cust id, iRating, лицензия).
-
-    Добавление колонки — как раз тот случай, где `ALTER TABLE ADD COLUMN`
-    достаточно и перестройка таблицы не нужна: колонки nullable с дефолтом,
-    ссылок на sessions это не касается. Существующие сессии получают пустые
-    значения; заполнит их `reparse`, перечитав .ibt.
-    """
-    have = _columns(conn, "sessions")
-    for name, decl in _SESSION_IDENTITY_COLUMNS:
-        if name not in have:
-            conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {decl}")
-
-
-# Форма таблиц онлайн-слоя на версии 5. Снимок скопирован, а не собран из
-# `SCHEMA`: шаг описывает переход к зафиксированной форме, и следующая правка
-# `SCHEMA` не должна задним числом менять его смысл.
-_WEBDATA_TABLES_V5 = """
-CREATE TABLE IF NOT EXISTS catalog_cars (
-    ir_car_id  INTEGER PRIMARY KEY,
-    dirpath    TEXT NOT NULL DEFAULT '',
-    name       TEXT NOT NULL DEFAULT '',
-    category   TEXT NOT NULL DEFAULT '',
-    raw        TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS catalog_tracks (
-    ir_track_id INTEGER PRIMARY KEY,
-    dirpath     TEXT NOT NULL DEFAULT '',
-    name        TEXT NOT NULL DEFAULT '',
-    config      TEXT NOT NULL DEFAULT '',
-    category    TEXT NOT NULL DEFAULT '',
-    length_km   REAL NOT NULL DEFAULT 0,
-    corners     INTEGER NOT NULL DEFAULT 0,
-    map_base    TEXT NOT NULL DEFAULT '',
-    map_layers  TEXT NOT NULL DEFAULT '',
-    raw         TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS member_profile (
-    custid     INTEGER PRIMARY KEY,
-    snapshot   TEXT NOT NULL DEFAULT '',
-    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-"""
-
-# Колонки-связки к каталогу, добавляемые на версии 5.
-_CATALOG_LINK_COLUMNS = (
-    ("cars", "ir_car_id", "INTEGER NOT NULL DEFAULT 0"),
-    ("tracks", "ir_track_id", "INTEGER NOT NULL DEFAULT 0"),
-)
-
-
-def _add_webdata_tables(conn: sqlite3.Connection) -> None:
-    """v4 -> v5: каталоги, профиль и колонки-связки онлайн-слоя.
-
-    Новые таблицы создаются штатно (`CREATE TABLE IF NOT EXISTS`), а связки —
-    через `ALTER TABLE ADD COLUMN` (nullable с дефолтом, перестройка не нужна,
-    как идентичность пилота в v4). Всё производное: наполнит `webdata.sync`.
-    """
-    conn.executescript(_WEBDATA_TABLES_V5)
-    for table, name, decl in _CATALOG_LINK_COLUMNS:
-        if name not in _columns(conn, table):
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
-
-
-# Форма таблицы realtime-лога на версии 6. Снимок скопирован, а не собран из
-# `SCHEMA`, по той же причине, что и предыдущие шаги.
-_LIVE_ADVICE_V6 = """
-CREATE TABLE IF NOT EXISTS live_advice (
-    id          INTEGER PRIMARY KEY,
-    session_ref TEXT NOT NULL DEFAULT '',
-    event       TEXT NOT NULL,
-    snapshot    TEXT NOT NULL DEFAULT '',
-    text        TEXT NOT NULL DEFAULT '',
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-"""
-
-
-def _add_live_advice(conn: sqlite3.Connection) -> None:
-    """v5 -> v6: лог подсказок realtime-стратега.
-
-    Новая таблица создаётся штатно (`CREATE TABLE IF NOT EXISTS`), данные не
-    трогаются. Таблица производная — наполнит её движок по ходу стинта.
-    """
-    conn.executescript(_LIVE_ADVICE_V6)
-
-
-def _add_thread_title(conn: sqlite3.Connection) -> None:
+    штатно: `Cdef _add_thread_title(conn: sqlite3.Connection) -> None:
     """v6 -> v7: название треда инженера (`ai_threads.title`).
 
     Как идентичность пилота в v4: колонка с дефолтом, ограничения таблицы не
@@ -531,6 +476,62 @@ def _add_thread_title(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE ai_threads ADD COLUMN title TEXT NOT NULL DEFAULT ''")
 
 
+# Форма таблиц онлайн-слоя Garage61 на версии 8. Снимок скопирован, а не собран
+# из `SCHEMA`, по той же причине, что и предыдущие шаги: следующая правка `SCHEMA`
+# не должна задним числом менять смысл этого перехода.
+_GARAGE61_TABLES_V8 = """
+CREATE TABLE IF NOT EXISTS community_laps (
+    id           INTEGER PRIMARY KEY,
+    track_id     INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id       INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id   TEXT NOT NULL,
+    driver_name  TEXT NOT NULL DEFAULT '',
+    lap_time     REAL NOT NULL,
+    duration_s   REAL NOT NULL,
+    trace_path   TEXT NOT NULL,
+    conditions   TEXT NOT NULL DEFAULT '{}',
+    fetched_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
+
+CREATE TABLE IF NOT EXISTS garage61_profile (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    snapshot   TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS community_setups (
+    id          INTEGER PRIMARY KEY,
+    track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id      INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id  TEXT NOT NULL,
+    driver_name TEXT NOT NULL DEFAULT '',
+    lap_time    REAL NOT NULL,
+    setup_json  TEXT NOT NULL DEFAULT '{}',
+    conditions  TEXT NOT NULL DEFAULT '{}',
+    fetched_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
+"""
+
+
+def _add_garage61_tables(conn: sqlite3.Connection) -> None:
+    """v7 -> v8: таблицы Garage61 (community_laps, профиль, сетапы) и колонки refs.
+
+    Новые таблицы создаются штатно (`CREATE TABLE IF NOT EXISTS`), данные не
+    трогаются. Колонки на `refs` — nullable (нет дефолта и NOT NULL намеренно):
+    у best-эталона они дублируют `laps.lap_time`/`duration_s`, а у
+    community-эталона (`lap_id=NULL`, Этап 2) — единственный источник времени.
+    `ALTER TABLE ADD COLUMN` перестройку не требует.
+    """
+    conn.executescript(_GARAGE61_TABLES_V8)
+    refs = _columns(conn, "refs")
+    if "lap_time" not in refs:
+        conn.execute("ALTER TABLE refs ADD COLUMN lap_time REAL")
+    if "duration_s" not in refs:
+        conn.execute("ALTER TABLE refs ADD COLUMN duration_s REAL")
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (2, "разметка поворотов на связку трасса+машина", _turns_to_car_scope),
     (3, "таблицы ИИ-слоя: setups, ai_threads, ai_messages", _add_ai_tables),
@@ -538,6 +539,8 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (5, "онлайн-слой: каталоги, профиль, колонки-связки", _add_webdata_tables),
     (6, "лог подсказок realtime-стратега: live_advice", _add_live_advice),
     (7, "название треда инженера: ai_threads.title", _add_thread_title),
+    (8, "Garage61: community_laps/garage61_profile/community_setups + refs.lap_time/duration_s", _add_garage61_tables),
+)
 )
 """Шаги «до какой версии» -> «что сделать», по возрастанию версии.
 

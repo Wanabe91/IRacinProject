@@ -58,3 +58,37 @@ def test_stats_degrades_on_naive_expiry(isolated, capsys):
     assert _run(isolated) == 0
     out = capsys.readouterr().out
     assert "база пуста" in out
+
+
+def test_stats_shows_community_section(isolated, capsys):
+    """Есть community_laps → сводка показывает строку с числом кругов и эталоном."""
+    conn = db.connect(isolated)
+    conn.execute(
+        "INSERT INTO tracks (id, ir_name, display_name) VALUES (1, 'testtrack', 'Test Circuit')"
+    )
+    conn.execute(
+        "INSERT INTO cars (id, ir_path, screen_name) VALUES (1, 'testcar', 'Test Car')"
+    )
+    conn.execute(
+        "INSERT INTO sessions (id, ibt_path, file_hash, track_id, car_id)"
+        " VALUES (1, 'f.ibt', 'h', 1, 1)"
+    )
+    conn.execute(
+        "INSERT INTO laps (session_id, lap_no, lap_time, duration_s, is_complete)"
+        " VALUES (1, 1, 90.0, 90.0, 1)"
+    )
+    conn.execute(
+        "INSERT INTO community_laps (track_id, car_id, g61_lap_id, lap_time,"
+        " duration_s, trace_path) VALUES (1, 1, 'g-1', 83.2, 90.0, 'x.parquet')"
+    )
+    conn.execute(
+        "INSERT INTO refs (track_id, car_id, kind, lap_id, trace_path, lap_time,"
+        " duration_s) VALUES (1, 1, 'community', NULL, 'x.parquet', 83.2, 90.0)"
+    )
+    conn.commit()
+    conn.close()
+
+    assert _run(isolated) == 0
+    out = capsys.readouterr().out
+    assert "community-кругов 1" in out
+    assert "эталон — есть" in out

@@ -208,6 +208,9 @@ uv run iracing-coach sync                 # синхронизировать о�
 uv run pytest                             # Python тесты
 cd frontend && npm test                   # Vitest тесты фронтенда
 cd frontend && npm run build              # сборка фронтенда в web/dist
+uv run iracing-coach gen-types            # перегенерировать web/api-types.d.ts из pydantic Response-моделей
+uv run pytest                             # тесты
+uv run pyright web/app                    # проверка типов фронта (strict; pyright через uv, без npm)
 ```
 
 Реальных `.ibt` в репозитории нет (десятки МБ на файл) — тесты работают на
@@ -241,6 +244,30 @@ cd frontend && npm run build              # сборка фронтенда в w
 
 Ошибка — это всегда ошибка: `404` означает «данных законно нет» (нет эталона,
 нет чистых кругов), всё остальное фронт показывает баннером, а не пустотой.
+
+## TypeScript-типы для фронта
+
+Каждая ручка `api.py` возвращает pydantic Response-модель (см.
+`iracing_coach/api_models/`), а `uv run iracing-coach gen-types` рендерит
+из них `web/api-types.d.ts` — контракт, по которому фронт тайпается в
+редакторе (JSDoc `@typedef {import('/static/api-types').X}` + `// @ts-check`)
+без второго тулчейна. Файл коммитится; снапшот-тест
+`tests/test_codegen.py` падает, если модели и `.d.ts` рассинхронизировались
+— после любой правки `api_models/` перегенерируй и закоммить `.d.ts`.
+
+Генератор самописный (`iracing_coach/codegen.py`), без npm/`json2ts`:
+пакет `pydantic-to-typescript` под капотом зовёт Node, что ломает
+инвариант `uv sync` как единственной установки. SSE-кадры
+(`EngineerEvent`, `LiveFrame`) описаны в нижнем блоке `.d.ts` вручную —
+стримы отдают `dict` напрямую, pydantic их не знает.
+
+`web/app/*.js` тайпится через `// @ts-check` + JSDoc
+`@typedef {import('/static/api-types').X}`; `web/app/api.js` — единый
+типизированный api-слой (обёртки над `fetch` с типизированными
+возвратами). Проверка типов — `uv run pyright web/app` (strict;
+`pyright` ставится через `uv add --dev`, Node под капотом тянется
+сам через `nodeenv` — без отдельной `npm install`). Команда отдельная
+от `pytest`, не блокирует основной прогон.
 
 ## Правила коуча
 

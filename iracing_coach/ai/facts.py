@@ -13,6 +13,8 @@ Parquet напрямую.
 
 from __future__ import annotations
 
+import json
+import math
 import sqlite3
 import statistics
 from functools import cached_property
@@ -30,6 +32,12 @@ FUEL_S_PER_L = 0.03
 
 #: Сколько точек отдаёт инструмент trace: сырые 1000 съедают контекст модели.
 TRACE_SAMPLES = 50
+
+#: Нормировки для сопоставления условий community-сетапов (см.
+#: ``conditions_distance``): температуры в °C делим на 50 (типичный диапазон
+#: трассы 0–50 °C), влажность — на 100 (доля 0–1 или проценты).
+_TEMP_SCALE = 50.0
+_WETNESS_SCALE = 100.0
 
 
 class FactsError(RuntimeError):
@@ -49,6 +57,54 @@ def _mean_over_laps(dicts: list[dict[str, float]]) -> dict[str, float]:
         if values:
             out[key] = float(np.mean(values))
     return out
+
+
+def _extract_session_conditions(ctx: dict) -> dict[str, float | None]:
+    """Условия сессии из ``context()`` для сопоставления с community-сетапами.
+
+    Берёт ``track_temp_c``/``air_temp_c`` (если есть) и ``track_wetness``
+    (если есть). Поля без данных — ``None``, и ``conditions_distance`` по ним
+    просто не учитывается. Имена ключей — те же, что в условиях круга-источника
+    community-сетапа (см. ``garage61._common.conditions_from_lap``), за вычетом
+    ``fuel_level``: топливо круга-источника к условиям не относится, оно на
+    скорость влияет, но не на сетап (ставят под погоду, а не под бак).
+    """
+    return {
+        "track_temp": ctx.get("track_temp_c"),
+        "air_temp": ctx.get("air_temp_c"),
+        "track_wetness": ctx.get("track_wetness"),
+    }
+
+
+def conditions_distance(session: dict, ref: dict) -> float | None:
+    """Евклидово расстояние между условиями сессии и сетапа-кандидата.
+
+    Нормировка перед расчётом: температура трассы/воздуха — на ``_TEMP_SCALE``
+    (°C), влажность — на ``_WETNESS_SCALE``. Если ни одного общего поля нет —
+    ``None`` (сравнивать не с чем); если есть хотя бы одно — расстояние считается
+    по доступным осям (пропуски в одном из двух не мешают).
+
+    Возвращает нормированное расстояние (безразмерное, ~0.0–1.5 на типичных
+    данных) — меньшее значит ближе. ``None`` — общих осей нет совсем.
+    """
+    diffs_sq: list[float] = []
+    for key, scale in (
+        ("track_temp", _TEMP_SCALE),
+        ("air_temp", _TEMP_SCALE),
+        ("track_wetness", _WETNESS_SCALE),
+    ):
+        a = session.get(key)
+        b = ref.get(key)
+        if a is None or b is None:
+            continue
+        try:
+            d = (float(a) - float(b)) / scale
+        except (TypeError, ValueError):
+            continue
+        diffs_sq.append(d * d)
+    if not diffs_sq:
+        return None
+    return math.sqrt(sum(diffs_sq))
 
 
 class SessionFacts:
@@ -358,6 +414,61 @@ class SessionFacts:
                 delta = _round(here["value"] - there["value"], 3)
             changes.append({"path": path, "this": here_raw, "other": there_raw, "delta": delta})
         return {"other_session_id": other_session_id, "changes": changes}
+
+    def community_setup_references(self) -> list[dict]:
+        """Все community-сетапы связки с условиями и lap_time, ранжированные по
+        близости условий к текущей сессии.
+
+        Текущие условия — из ``context()`` (``track_temp_c``, ``track_wetness``,
+        ``air_temp_c`` если есть). Возвращает список
+        ``[{'driver_name', 'lap_time', 'setup', 'conditions', 'distance'}]``
+        отсортированный по возрастанию ``distance``; ``distance=None`` (общих
+        осей условий нет) — в конце списка, порядок среди них — по возрастанию
+        lap_time (быстрее выше). Пустой список — нет community-сетапов.
+
+        Поля ``setup``/``conditions`` — распарсенный JSON из ``community_setups``
+        (сетап — плоский dict по path, условия — dict температура/влага/топливо,
+        см. ``garage61._common.conditions_from_lap``). Битый JSON в БД — это
+        данные, которые записали мы же, поэтому толерантно трактуем как пустые:
+        одна битая строка не роняет весь список.
+        """
+        rows = self._conn.execute(
+            "SELECT driver_name, lap_time, setup_json, conditions"
+            " FROM community_setups WHERE track_id = ? AND car_id = ?",
+            (self.track_id, self.car_id),
+        ).fetchall()
+        if not rows:
+            return []
+        ctx = self.context()
+        session_conds = _extract_session_conditions(ctx)
+        result: list[dict] = []
+        for r in rows:
+            try:
+                setup = json.loads(r["setup_json"] or "{}")
+                conds = json.loads(r["conditions"] or "{}")
+            except (json.JSONDecodeError, TypeError):
+                setup, conds = {}, {}
+            distance = conditions_distance(session_conds, conds)
+            try:
+                lap_time = float(r["lap_time"])
+            except (TypeError, ValueError):
+                lap_time = 0.0
+            result.append({
+                "driver_name": r["driver_name"],
+                "lap_time": _round(lap_time, 3),
+                "setup": setup,
+                "conditions": conds,
+                "distance": _round(distance, 3) if distance is not None else None,
+            })
+        # Сортировка: с известным distance — по нему (меньше = ближе к текущей
+        # сессии); без distance (общих осей нет) — в конце, по lap_time.
+        result.sort(
+            key=lambda x: (
+                x["distance"] is None,
+                x["distance"] if x["distance"] is not None else x["lap_time"] or 0.0,
+            )
+        )
+        return result
 
     def past_engineer_summaries(self) -> list[dict]:
         """Разборы прошлых сессий той же машины и трассы."""

@@ -12,11 +12,13 @@ import logging
 import queue
 import sqlite3
 import threading
+import html as _html
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -31,6 +33,26 @@ from .realtime.engine import Engine
 from .traces import read_trace
 from .turns import Turn
 from .webdata import auth as webdata_auth
+from .garage61 import auth as garage61_auth
+from .api_models import (
+    # 1A — метрики и трассировки
+    LapDetailResponse, LapTraceResponse, CompareResponse, IdealLapResponse,
+    # 1B — сессии и каталоги
+    SessionRow, LapRow, CatalogCarRow, CatalogTrackRow, TurnRow,
+    # 1C — повороты и заметки
+    TurnResponse, TurnNoteRow, DeletedResponse,
+    # 1D — AI-инженер
+    AiStatusResponse, SetupResponse, ThreadDetailResponse, ThreadRow,
+    # 1E — настройки и профиль
+    SettingsResponse, ProviderSaveResponse, ProviderKeyDeleteResponse,
+    ProviderTestResponse, AppSettingsSaveResponse, PathValidationResponse,
+    ProfileResponse,
+    # 1F — auth, live, импорт
+    ImportResponse, LiveStatusResponse, AuthLoginResponse, SyncResponse,
+    OkResponse, AuthStatusResponse,
+    # Этап 1 Garage61 — авторизация
+    Garage61AuthorizeResponse, Garage61StatusResponse,
+)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
@@ -56,6 +78,35 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="iRacing Coach", docs_url="/api/docs", lifespan=_lifespan)
+
+# Сжатие всего, что отдаёт приложение: Vue (162 КБ -> ~58), шрифты woff2 почти
+# не жмутся (уже сжаты), а вот HTML и JSON — заметно. GZipMiddleware из Starlette
+# сам смотрит `Accept-Encoding` и размер (>minimum_size=500 байт), так что мелкие
+# ответы не трогает.
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+# -- кэш статики --------------------------------------------------------------
+#
+# `/static/*` (Vue, шрифты, будущие base.css/app.js) отдаётся как
+# `public, max-age=86400, must-revalidate`: сутки браузер берёт файл из диска,
+# затем ОБЯЗАТ переспросить — Starlette's StaticFiles сам отдаёт 304 на
+# If-None-Match/If-Modified-Since, так что переспрос копеечный. `immutable` не
+# ставим намеренно: у нас нет ни шага сборки, ни версионирования в URL, и
+# `immutable` означало бы, что правка base.css/app.js не видна пользователю
+# годами без Ctrl+F5. Сутки — компромисс между экономией трафика (Vue 162 КБ
+# не летит при каждом заходе на страницу) и скоростью подхвата правок статики.
+# HTML-страницы живут под `no-cache` (`_REVALIDATE`), так что навигационные
+# изменения видны мгновенно — это стережёт test_pages_are_revalidated_by_browser.
+_STATIC_CACHE = {"cache-control": "public, max-age=86400, must-revalidate"}
+
+
+@app.middleware("http")
+async def _cache_static(request: Request, call_next):
+    response: Response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers.update(_STATIC_CACHE)
+    return response
 
 
 # -- шлюз аутентификации ------------------------------------------------------
@@ -127,7 +178,7 @@ def _turns_of(conn: sqlite3.Connection, track_id: int, car_id: int) -> list[Turn
     ]
 
 
-@app.get("/api/sessions")
+@app.get("/api/sessions", response_model=list[SessionRow])
 def sessions() -> list[dict]:
     return _rows(
         "SELECT s.id, s.session_type, s.started_at, t.display_name AS track,"
@@ -146,7 +197,7 @@ class ImportRequest(BaseModel):
     force_analyse: bool = False
 
 
-@app.post("/api/import")
+@app.post("/api/import", response_model=ImportResponse)
 def import_telemetry(body: ImportRequest | None = None) -> dict:
     """Импорт файлов телеметрии (.ibt) из папки телеметрии в базу данных."""
     from . import ingest
@@ -190,7 +241,7 @@ def import_telemetry(body: ImportRequest | None = None) -> dict:
 
 
 
-@app.get("/api/sessions/{session_id}/laps")
+@app.get("/api/sessions/{session_id}/laps", response_model=list[LapRow])
 def session_laps(session_id: int) -> list[dict]:
     laps = _rows(
         "SELECT id, lap_no, lap_time, duration_s, is_clean, is_valid, is_out_lap,"
@@ -203,7 +254,7 @@ def session_laps(session_id: int) -> list[dict]:
     return laps
 
 
-@app.get("/api/catalog/cars")
+@app.get("/api/catalog/cars", response_model=list[CatalogCarRow])
 def catalog_cars() -> list[dict]:
     """Каталог машин из кэша. Пусто — ещё не синхронизировано, это не ошибка."""
     return _rows(
@@ -211,7 +262,7 @@ def catalog_cars() -> list[dict]:
     )
 
 
-@app.get("/api/catalog/tracks")
+@app.get("/api/catalog/tracks", response_model=list[CatalogTrackRow])
 def catalog_tracks() -> list[dict]:
     """Каталог трасс из кэша (метаданные + базовый URL карты)."""
     return _rows(
@@ -220,7 +271,7 @@ def catalog_tracks() -> list[dict]:
     )
 
 
-@app.get("/api/laps/{lap_id}")
+@app.get("/api/laps/{lap_id}", response_model=LapDetailResponse)
 def lap_detail(lap_id: int) -> dict:
     with _conn() as conn:
         lap = conn.execute(
@@ -247,10 +298,25 @@ def lap_detail(lap_id: int) -> dict:
                 (lap_id,),
             )
         ]
-        reference = conn.execute(
-            "SELECT lap_id FROM refs WHERE track_id = ? AND car_id = ? AND kind = 'best'",
+        # Эталон для сравнения по умолчанию: community приоритетнее best
+        # (он быстрее и полезнее для обучения — см. решение проектной сессии).
+        # lap_id NULL для community — чужой круг не лежит в laps; фронт различает
+        # источник по reference_kind. Если обоих видов нет — None/None, фронт
+        # покажет «эталон не выбран».
+        ref_row = conn.execute(
+            "SELECT kind, lap_id FROM refs WHERE track_id = ? AND car_id = ?"
+            " AND kind IN ('community', 'best')"
+            " ORDER BY CASE kind WHEN 'community' THEN 0 ELSE 1 END LIMIT 1",
             (lap["track_id"], lap["car_id"]),
         ).fetchone()
+        if ref_row is None:
+            reference_lap_id = None
+            reference_kind = None
+        else:
+            reference_lap_id = (
+                int(ref_row["lap_id"]) if ref_row["lap_id"] is not None else None
+            )
+            reference_kind = ref_row["kind"]
 
         track_map = None
         map_row = conn.execute(
@@ -269,12 +335,13 @@ def lap_detail(lap_id: int) -> dict:
         "lap": dict(lap),
         "metrics": metrics,
         "findings": findings,
-        "reference_lap_id": reference["lap_id"] if reference else None,
+        "reference_lap_id": reference_lap_id,
+        "reference_kind": reference_kind,
         "track_map": track_map,
     }
 
 
-@app.get("/api/laps/{lap_id}/trace")
+@app.get("/api/laps/{lap_id}/trace", response_model=LapTraceResponse)
 def lap_trace(lap_id: int, channels: str = "Speed,Throttle,Brake,SteeringWheelAngle") -> dict:
     with _conn() as conn:
         row = conn.execute("SELECT trace_path FROM laps WHERE id = ?", (lap_id,)).fetchone()
@@ -290,7 +357,7 @@ def lap_trace(lap_id: int, channels: str = "Speed,Throttle,Brake,SteeringWheelAn
     }
 
 
-@app.get("/api/tracks/{track_id}/cars/{car_id}/turns")
+@app.get("/api/tracks/{track_id}/cars/{car_id}/turns", response_model=list[TurnRow])
 def track_turns(track_id: int, car_id: int) -> list[dict]:
     """Разметка поворотов связки трасса+машина: у каждой машины она своя."""
     return _rows(
@@ -308,7 +375,7 @@ class TurnEdit(BaseModel):
     direction: str | None = None
 
 
-@app.patch("/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}")
+@app.patch("/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}", response_model=TurnResponse)
 def edit_turn(track_id: int, car_id: int, turn_no: int, edit: TurnEdit) -> dict:
     """Ручная правка границ поворота.
 
@@ -366,7 +433,7 @@ class TurnNote(BaseModel):
 _NOTES = "/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}/notes"
 
 
-@app.get(_NOTES)
+@app.get(_NOTES, response_model=list[TurnNoteRow])
 def list_turn_notes(track_id: int, car_id: int, turn_no: int) -> list[dict]:
     """Заметки пилота по повороту, в порядке добавления."""
     with _conn() as conn:
@@ -381,7 +448,7 @@ def list_turn_notes(track_id: int, car_id: int, turn_no: int) -> list[dict]:
         ]
 
 
-@app.post(_NOTES)
+@app.post(_NOTES, response_model=TurnNoteRow)
 def add_turn_note(track_id: int, car_id: int, turn_no: int, body: TurnNote) -> dict:
     """Добавить заметку к повороту. На метрики и подсказки не влияет."""
     note = body.note.strip()
@@ -399,7 +466,7 @@ def add_turn_note(track_id: int, car_id: int, turn_no: int, body: TurnNote) -> d
     return dict(row)
 
 
-@app.delete(_NOTES + "/{note_id}")
+@app.delete(_NOTES + "/{note_id}", response_model=DeletedResponse)
 def delete_turn_note(track_id: int, car_id: int, turn_no: int, note_id: int) -> dict:
     """Удалить одну заметку. Привязку к повороту проверяем, чтобы чужую не снести."""
     with _conn() as conn:
@@ -413,9 +480,22 @@ def delete_turn_note(track_id: int, car_id: int, turn_no: int, note_id: int) -> 
     return {"deleted": note_id}
 
 
-@app.get("/api/compare")
-def compare(lap: int, reference: int | None = None) -> dict:
-    """Дельта круга к эталону: кривая по дистанции и разложение по поворотам."""
+@app.get("/api/compare", response_model=CompareResponse)
+def compare(lap: int, reference: int | str | None = None) -> dict:
+    """Дельта круга к эталону: кривая по дистанции и разложение по поворотам.
+
+    ``reference``:
+    * ``int`` — lap_id локального круга (обратная совместимость); эталон
+      читается из ``laps``, но ``reference_kind`` всегда ``'best'`` — lap_id
+      ссылается на локальный круг;
+    * ``'best'`` / ``'community'`` — готовый эталон из ``refs`` (R6: чтение только
+      из ``refs``, без laps-join), выбранный по виду;
+    * ``None`` — дефолт к ``'best'`` (обратная совместимость: ``compare`` без
+      параметра работает против локального best).
+    """
+    if isinstance(reference, str) and reference not in ("best", "community"):
+        raise HTTPException(422, "reference должен быть int, 'best' или 'community'")
+
     with _conn() as conn:
         target = conn.execute(
             "SELECT l.id, l.duration_s, l.lap_time, l.trace_path, s.track_id, s.car_id"
@@ -425,42 +505,57 @@ def compare(lap: int, reference: int | None = None) -> dict:
         if target is None:
             raise HTTPException(404, "круг не найден")
 
-        if reference is None:
-            found = conn.execute(
-                "SELECT lap_id FROM refs WHERE track_id = ? AND car_id = ? AND kind = 'best'",
-                (target["track_id"], target["car_id"]),
+        if isinstance(reference, int):
+            # Явно указанный lap_id — локальный эталон, читаем из laps (как раньше).
+            ref = conn.execute(
+                "SELECT id, duration_s, lap_time, trace_path FROM laps WHERE id = ?",
+                (reference,),
             ).fetchone()
-            if found is None:
-                raise HTTPException(404, "эталон ещё не выбран")
-            reference = int(found["lap_id"])
-
-        ref = conn.execute(
-            "SELECT id, duration_s, lap_time, trace_path FROM laps WHERE id = ?", (reference,)
-        ).fetchone()
-        if ref is None:
-            raise HTTPException(404, "эталонный круг не найден")
+            if ref is None:
+                raise HTTPException(404, "эталонный круг не найден")
+            reference_kind = "best"
+            reference_lap_id: int | None = int(ref["id"])
+            ref_trace_path = ref["trace_path"]
+            ref_lap_time = float(ref["lap_time"])
+            ref_duration = float(ref["duration_s"])
+        else:
+            # Строка ('best'/'community') или None (→ 'best'): эталон из refs.
+            kind = reference or "best"
+            row = conn.execute(
+                "SELECT lap_id, trace_path, lap_time, duration_s FROM refs"
+                " WHERE track_id = ? AND car_id = ? AND kind = ?",
+                (target["track_id"], target["car_id"], kind),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, f"эталон {kind} ещё не выбран")
+            reference_kind = kind
+            reference_lap_id = int(row["lap_id"]) if row["lap_id"] is not None else None
+            ref_trace_path = row["trace_path"]
+            ref_lap_time = float(row["lap_time"])
+            ref_duration = float(row["duration_s"])
 
         turns = _turns_of(conn, target["track_id"], target["car_id"])
 
     lap_trace_data = read_trace(target["trace_path"])
-    ref_trace_data = read_trace(ref["trace_path"])
+    ref_trace_data = read_trace(ref_trace_path)
     curve = lap_trace_data["t"] - ref_trace_data["t"]
     durations = per_turn_durations(lap_trace_data, turns, target["duration_s"])
     deltas = per_turn_delta(
-        lap_trace_data, ref_trace_data, turns, target["duration_s"], ref["duration_s"]
+        lap_trace_data, ref_trace_data, turns, target["duration_s"], ref_duration
     )
 
     return {
         "lap_id": target["id"],
-        "reference_lap_id": ref["id"],
+        "reference_lap_id": reference_lap_id,
+        "reference_kind": reference_kind,
         "lap_time": target["lap_time"],
-        "reference_time": ref["lap_time"],
+        "reference_time": ref_lap_time,
         # Дельта считается от линии до линии. На первом круге гонки официальное
         # время включает ещё и старт с решётки, поэтому отдаём обе величины —
         # иначе разница чисел на экране не сойдётся с показанным отставанием.
         "lap_duration": target["duration_s"],
-        "reference_duration": ref["duration_s"],
-        "total_delta": target["duration_s"] - ref["duration_s"],
+        "reference_duration": ref_duration,
+        "total_delta": target["duration_s"] - ref_duration,
         "dist_pct": lap_trace_data["dist_pct"].tolist(),
         "delta": curve.tolist(),
         "per_turn": [
@@ -474,8 +569,8 @@ def compare(lap: int, reference: int | None = None) -> dict:
     }
 
 
-@app.get("/api/laps/{lap_id}/ideal")
-def lap_ideal(lap_id: int, scope: str = "all") -> dict:
+@app.get("/api/laps/{lap_id}/ideal", response_model=IdealLapResponse)
+def lap_ideal(lap_id: int, scope: str = "all", include_community: bool = True) -> dict:
     """Идеальный круг для трассы+машины этого круга.
 
     Собирается из лучших участков чистых кругов (см. `ideal_lap_time`). Охват
@@ -484,6 +579,12 @@ def lap_ideal(lap_id: int, scope: str = "all") -> dict:
 
     * `scope=all`     — все чистые круги связки трасса+машина;
     * `scope=session` — только чистые круги той же сессии.
+
+    При `scope=all` и `include_community=true` (по умолчанию) выборка
+    расширяется community-кругами Garage61 связки: идеал собирается из лучшего
+    сектора по всей выборке, источник каждого сектора помечается
+    `source_kind` ('local'/'community'). `scope=session` community не включает:
+    эти круги не привязаны к локальной сессии.
 
     Грязные круги в выборку не берём: срезка или вылет способны подарить участку
     недостижимое время, и идеал перестанет быть ориентиром.
@@ -509,38 +610,69 @@ def lap_ideal(lap_id: int, scope: str = "all") -> dict:
         if scope == "session":
             query += " AND l.session_id = ?"
             params.append(target["session_id"])
-        rows = conn.execute(query + " ORDER BY l.id", params).fetchall()
+        local_rows = conn.execute(query + " ORDER BY l.id", params).fetchall()
+
+        # Community-круги — только для scope='all': они не привязаны к локальной
+        # сессии, и в scope='session' их включать бессмысленно. include_community=False
+        # возвращает прежнее поведение — идеал только по своим кругам.
+        community_rows: list = []
+        if include_community and scope == "all":
+            community_rows = conn.execute(
+                "SELECT id, lap_time, duration_s, trace_path, driver_name"
+                " FROM community_laps"
+                " WHERE track_id = ? AND car_id = ? ORDER BY lap_time ASC",
+                (target["track_id"], target["car_id"]),
+            ).fetchall()
+
         turns = _turns_of(conn, target["track_id"], target["car_id"])
 
-    if not rows:
+    if not local_rows:
+        # Своих кругов нет → идеалу не из чего собираться. Community не "мой"
+        # реальный круг, поэтому 404 остаётся семантически верным.
         raise HTTPException(404, "нет чистых кругов для идеала")
 
-    samples = [(read_trace(row["trace_path"]), float(row["duration_s"])) for row in rows]
+    all_rows = list(local_rows) + list(community_rows)
+    samples = [(read_trace(row["trace_path"]), float(row["duration_s"])) for row in all_rows]
     ideal_time, segments = ideal_lap_time(samples, turns)
     points = samples[0][0]["dist_pct"].size
 
-    # Лучший реальный круг — по времени от линии до линии, чтобы сравнение с
-    # идеалом шло по одной оси. Разница «лучший реальный − идеальный» и есть
-    # достижимый резерв: время, которое пилот уже показывал, но в разных кругах.
-    best_position = min(range(len(rows)), key=lambda i: rows[i]["duration_s"])
-    best_duration = float(rows[best_position]["duration_s"])
+    # Лучший реальный круг — только по local_rows: community не "мой" круг, и
+    # сравнивать достижимый резерв с чужим временем неправильно. Разница
+    # «лучший реальный − идеальный» и есть резерв: время, которое пилот уже
+    # показывал, но в разных кругах.
+    best_position = min(range(len(local_rows)), key=lambda i: local_rows[i]["duration_s"])
+    best_duration = float(local_rows[best_position]["duration_s"])
+
+    n_local = len(local_rows)
+    out_segments = []
+    for seg in segments:
+        if seg.source < n_local:
+            src_row = local_rows[seg.source]
+            source_kind = "local"
+            source_driver = ""
+        else:
+            comm_idx = seg.source - n_local
+            src_row = community_rows[comm_idx]
+            source_kind = "community"
+            source_driver = src_row["driver_name"]
+        out_segments.append({
+            "turn_no": seg.turn_no,
+            "start_pct": seg.start_idx / points,
+            "duration_s": seg.duration_s,
+            "source_lap_id": int(src_row["id"]),
+            "source_kind": source_kind,
+            "source_driver": source_driver,
+        })
 
     return {
         "scope": scope,
-        "lap_count": len(rows),
+        "lap_count": len(local_rows),
         "ideal_time": ideal_time,
         "best_real_duration": best_duration,
-        "best_real_lap_id": int(rows[best_position]["id"]),
+        "best_real_lap_id": int(local_rows[best_position]["id"]),
         "gain_available": best_duration - ideal_time,
-        "segments": [
-            {
-                "turn_no": seg.turn_no,
-                "start_pct": seg.start_idx / points,
-                "duration_s": seg.duration_s,
-                "source_lap_id": int(rows[seg.source]["id"]),
-            }
-            for seg in segments
-        ],
+        "included_community": bool(community_rows),
+        "segments": out_segments,
     }
 
 
@@ -658,7 +790,7 @@ def _engineer_stream(
         conn.close()
 
 
-@app.get("/api/ai/status")
+@app.get("/api/ai/status", response_model=AiStatusResponse)
 def ai_status() -> dict:
     """Настроен ли инженер и чем. Фронт по этому решает, что рисовать.
 
@@ -669,7 +801,7 @@ def ai_status() -> dict:
     return _provider_view() | {"default_question": engineer.DEFAULT_QUESTION}
 
 
-@app.get("/api/sessions/{session_id}/setup")
+@app.get("/api/sessions/{session_id}/setup", response_model=SetupResponse)
 def session_setup(session_id: int) -> dict:
     """Плоский сетап сессии. Пустой список ⇒ фронт предложит `reparse`."""
     with _conn() as conn:
@@ -740,7 +872,7 @@ def thread_message(thread_id: int, body: EngineerAsk) -> StreamingResponse:
     )
 
 
-@app.get("/api/threads/{thread_id}")
+@app.get("/api/threads/{thread_id}", response_model=ThreadDetailResponse)
 def get_thread(thread_id: int) -> dict:
     """Метаданные треда и вся история сообщений."""
     with _conn() as conn:
@@ -761,7 +893,7 @@ def get_thread(thread_id: int) -> dict:
     return {"thread": dict(thread), "messages": messages}
 
 
-@app.get("/api/sessions/{session_id}/threads")
+@app.get("/api/sessions/{session_id}/threads", response_model=list[ThreadRow])
 def list_session_threads(session_id: int) -> list[dict]:
     """Список тредов ИИ-инженера для конкретной сессии."""
     with _conn() as conn:
@@ -776,7 +908,7 @@ def list_session_threads(session_id: int) -> list[dict]:
         ]
 
 
-@app.get("/api/tracks/{track_id}/cars/{car_id}/threads")
+@app.get("/api/tracks/{track_id}/cars/{car_id}/threads", response_model=list[ThreadRow])
 def list_track_car_threads(track_id: int, car_id: int) -> list[dict]:
     """Все треды диалогов с ИИ-инженером по машине и трассе (сортировка/история)."""
     with _conn() as conn:
@@ -902,7 +1034,7 @@ def reset_live_engine() -> None:
         _live = None
 
 
-@app.get("/api/live/status")
+@app.get("/api/live/status", response_model=LiveStatusResponse)
 def live_status() -> dict:
     """Подключён ли сим, фаза сессии, активен ли движок. Фронт решает, что рисовать."""
     eng = _get_live_engine()
@@ -1010,7 +1142,7 @@ def _provider_view() -> dict:
     }
 
 
-@app.get("/api/settings")
+@app.get("/api/settings", response_model=SettingsResponse)
 def get_settings() -> dict:
     """Всё для страницы настроек: провайдер, пути, их валидность."""
     settings = app_settings.load()
@@ -1031,7 +1163,7 @@ def get_settings() -> dict:
     }
 
 
-@app.put("/api/settings/provider")
+@app.put("/api/settings/provider", response_model=ProviderSaveResponse)
 def save_provider(body: ProviderSettings) -> dict:
     """Записать ai.toml. Пустой/отсутствующий api_key не трогает сохранённый ключ."""
     if body.kind not in _PROVIDER_KINDS:
@@ -1053,7 +1185,7 @@ def save_provider(body: ProviderSettings) -> dict:
     return {"saved": True, "key_present": ai_config.get_api_key(cfg.kind) is not None}
 
 
-@app.delete("/api/settings/provider/key")
+@app.delete("/api/settings/provider/key", response_model=ProviderKeyDeleteResponse)
 def delete_provider_key(kind: str) -> dict:
     """Стереть сохранённый ключ провайдера из OS credential store."""
     if kind not in _PROVIDER_KINDS:
@@ -1062,7 +1194,7 @@ def delete_provider_key(kind: str) -> dict:
     return {"deleted": True}
 
 
-@app.post("/api/settings/provider/test")
+@app.post("/api/settings/provider/test", response_model=ProviderTestResponse)
 def test_provider(body: ProviderTestBody) -> dict:
     """Живой запрос к провайдеру с текущими полями формы, до Save.
 
@@ -1088,7 +1220,7 @@ def test_provider(body: ProviderTestBody) -> dict:
     return {"ok": True}
 
 
-@app.put("/api/settings/app")
+@app.put("/api/settings/app", response_model=AppSettingsSaveResponse)
 def save_app_settings(body: AppSettingsBody) -> dict:
     """Записать пути и предпочтения в data/settings.json."""
     if body.default_ideal_scope not in ("all", "session"):
@@ -1109,7 +1241,7 @@ def save_app_settings(body: AppSettingsBody) -> dict:
     }
 
 
-@app.get("/api/settings/validate")
+@app.get("/api/settings/validate", response_model=PathValidationResponse)
 def validate_path(path: str) -> dict:
     """Живая проверка пути для UI: существует ли папка и сколько в ней .ibt."""
     return app_settings.validate_dir(path)
@@ -1124,7 +1256,7 @@ def settings_page() -> FileResponse:
 # -- профиль пилота ----------------------------------------------------------
 
 
-@app.get("/api/profile")
+@app.get("/api/profile", response_model=ProfileResponse)
 def get_profile() -> dict:
     """Сводка профиля: идентичность, фавориты, скилл-оси, личные рекорды.
 
@@ -1187,7 +1319,7 @@ class LoginBody(BaseModel):
     client_secret: str
 
 
-@app.post("/api/auth/login")
+@app.post("/api/auth/login", response_model=AuthLoginResponse)
 def auth_login(body: LoginBody, background: BackgroundTasks) -> dict:
     """Живой вход в iRacing (OAuth2). Успех: фоновый sync + {ok:true}; провал: 401."""
     from .webdata import client as webdata_client
@@ -1203,7 +1335,7 @@ def auth_login(body: LoginBody, background: BackgroundTasks) -> dict:
     return {"ok": True}
 
 
-@app.post("/api/auth/sync", dependencies=[Depends(require_auth)])
+@app.post("/api/auth/sync", dependencies=[Depends(require_auth)], response_model=SyncResponse)
 def auth_sync() -> dict:
     """Ручная синхронизация из настроек. Офлайн (нет живого клиента) — 503."""
     from .webdata import sync as webdata_sync
@@ -1215,14 +1347,14 @@ def auth_sync() -> dict:
             "profile": result.profile}
 
 
-@app.post("/api/auth/logout")
+@app.post("/api/auth/logout", response_model=OkResponse)
 def auth_logout() -> dict:
     """Выход: чистит keyring, email и состояние процесса."""
     webdata_auth.logout()
     return {"ok": True}
 
 
-@app.get("/api/auth/status")
+@app.get("/api/auth/status", response_model=AuthStatusResponse)
 def auth_status() -> dict:
     """Состояние входа для фронта: что рисовать (логин / дашборд / офлайн-баннер)."""
     settings = app_settings.load()
@@ -1232,6 +1364,107 @@ def auth_status() -> dict:
         "client_id": settings.iracing_client_id,
         "online": webdata_auth.online(),
         "last_sync": settings.last_sync,
+    }
+
+
+# -- аутентификация Garage61 --------------------------------------------------
+#
+# Зеркало блока iRacing выше, но для второго онлайн-слоя. Вход — OAuth2
+# authorization_code + PKCE (не password_grant): браузер идёт на Garage61,
+# возвращается с `code` в /api/garage61/callback, сервер сверяет state и
+# обменивает code на токены. `require_garage61_auth` — гейт для будущих ручек,
+# которым нужен живой клиент (Этап 2: sync-refs); четыре ручки этапа 1 гейта не
+# несут: authorize — начало входа, callback — сам вход, status — как auth_status,
+# logout — идемпотентный (как auth_logout).
+
+#: redirect_uri по умолчанию, если в настройках пусто (старый файл настроек).
+_GARAGE61_DEFAULT_REDIRECT = "http://localhost:8712/api/garage61/callback"
+
+
+def require_garage61_auth() -> None:
+    """Зависимость для Garage61-ручек: без учётки — 401 с диагностикой."""
+    if not garage61_auth.has_credentials():
+        raise HTTPException(401, "нужен вход в Garage61")
+
+
+@app.get("/api/garage61/authorize", response_model=Garage61AuthorizeResponse)
+def garage61_authorize() -> dict:
+    """Начать OAuth-танец: вернуть URL + state, сохранить PKCE-сессию в процессе.
+
+    Без `client_id` приложения (настройки) танец не начать — 422 с подсказкой.
+    Сама ручка НЕ требует auth-гейта: это и есть начало входа."""
+    settings = app_settings.load()
+    client_id = settings.garage61_client_id.strip()
+    if not client_id:
+        raise HTTPException(422, "нужен client_id приложения Garage61 в настройках")
+    redirect_uri = settings.garage61_redirect_uri or _GARAGE61_DEFAULT_REDIRECT
+    started = garage61_auth.begin_authorize(client_id, redirect_uri)
+    return {"authorize_url": started["authorize_url"], "state": started["state"]}
+
+
+def _garage61_callback_html(ok: bool, message: str | None) -> Response:
+    """Минимальная HTML-страница результата callback (авторедирект на /settings).
+
+    `no-store`: результат зависит от состояния входа, кэшировать нельзя. Текст
+    ошибки экранируется (`html.escape`), чтобы поле Garage61 не ломало разметку
+    и не тащило XSS — это внешний ответ, доверять ему нельзя."""
+    if ok:
+        body = (
+            "<p>Вход в Garage61 выполнен. Перенаправление в настройки…</p>"
+            "<script>setTimeout(function(){location.href='/settings'},2000)</script>"
+        )
+    else:
+        msg = _html.escape(message or "неизвестная ошибка")
+        body = (
+            f"<p>Не удалось войти в Garage61: {msg}.</p>"
+            "<p><a href='/settings'>Назад к настройкам</a></p>"
+        )
+    html_doc = f"<!doctype html><html><head><meta charset='utf-8'></head><body>{body}</body></html>"
+    return Response(content=html_doc, media_type="text/html", headers=_NO_STORE)
+
+
+@app.get("/api/garage61/callback")
+def garage61_callback(code: str, state: str) -> Response:
+    """Приём `code` от Garage61: сверка state, обмен, HTML-результат.
+
+    На любой ошибке (несовпадение state, invalid_grant, нет client_secret) —
+    HTML с сообщением и кнопкой «Назад». Успех — авторедирект на /settings."""
+    from .garage61 import credentials as g61_credentials
+
+    settings = app_settings.load()
+    client_id = settings.garage61_client_id.strip()
+    redirect_uri = settings.garage61_redirect_uri or _GARAGE61_DEFAULT_REDIRECT
+    client_secret = g61_credentials.get_client_secret()
+    if not (client_id and client_secret):
+        return _garage61_callback_html(
+            False, "сначала задайте client_id и client_secret приложения Garage61 в настройках"
+        )
+    try:
+        garage61_auth.complete_authorize(code, state, client_id, client_secret, redirect_uri)
+    except Exception as exc:  # noqa: BLE001 — текст ошибки в HTML, не трейсбек
+        return _garage61_callback_html(False, str(exc))
+    return _garage61_callback_html(True, None)
+
+
+@app.post("/api/garage61/logout", response_model=OkResponse)
+def garage61_logout() -> dict:
+    """Выход из Garage61: чистит keyring, client_id и состояние процесса.
+
+    Гейта не несёт (как auth_logout): повторный выход идемпотентен, а 401 на
+    logout лишь путает пилота."""
+    garage61_auth.logout()
+    return {"ok": True}
+
+
+@app.get("/api/garage61/status", response_model=Garage61StatusResponse)
+def garage61_status() -> dict:
+    """Состояние входа в Garage61 для фронта (как auth_status для iRacing)."""
+    settings = app_settings.load()
+    return {
+        "authenticated": garage61_auth.has_credentials(),
+        "client_id": settings.garage61_client_id,
+        "redirect_uri": settings.garage61_redirect_uri,
+        "online": garage61_auth.online(),
     }
 
 

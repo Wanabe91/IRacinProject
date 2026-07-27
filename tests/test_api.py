@@ -48,6 +48,65 @@ def _clean_lap_id(db_path) -> int:
     return int(row["id"])
 
 
+def _link(db_path):
+    """Связка (track_id, car_id) первой сессии и trace_path одного локального круга.
+
+    trace_path нужен, чтобы подсунуть community_laps валидный parquet (синтетика
+    synth_session даёт одинаковые круги — переиспользуем файл локального).
+    """
+    conn = db.connect(db_path, ensure_schema=False)
+    row = conn.execute(
+        "SELECT s.track_id, s.car_id, l.trace_path"
+        " FROM sessions s JOIN laps l ON l.session_id = s.id"
+        " WHERE l.is_clean = 1 ORDER BY l.id LIMIT 1"
+    ).fetchone()
+    conn.close()
+    return int(row["track_id"]), int(row["car_id"]), row["trace_path"]
+
+
+def _add_community_lap(
+    db_path,
+    *,
+    g61_id: str = "g61-test",
+    lap_time: float = 55.0,
+    duration: float = 55.0,
+    driver: str = "Community Racer",
+):
+    """Вставить community-круг связки (trace переиспользует локальный файл).
+
+    Возвращает (track_id, car_id). refs kind='community' НЕ пишется — для этого
+    надо запустить ingest.analyse (он и отвечает за поддержку refs в синке).
+    """
+    track_id, car_id, local_trace = _link(db_path)
+    conn = db.connect(db_path, ensure_schema=False)
+    conn.execute(
+        "INSERT INTO community_laps"
+        " (track_id, car_id, g61_lap_id, driver_name, lap_time, duration_s, trace_path)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (track_id, car_id, g61_id, driver, lap_time, duration, local_trace),
+    )
+    conn.commit()
+    conn.close()
+    return track_id, car_id
+
+
+def _reanalyse(db_path):
+    """Перезапустить ingest.analyse — допишет refs kind='community' при наличии кругов."""
+    conn = db.connect(db_path, ensure_schema=False)
+    ingest.analyse(conn)
+    conn.close()
+
+
+def _another_clean_lap_id(db_path, not_this: int) -> int:
+    conn = db.connect(db_path, ensure_schema=False)
+    row = conn.execute(
+        "SELECT id FROM laps WHERE is_clean = 1 AND id != ? ORDER BY id LIMIT 1",
+        (not_this,),
+    ).fetchone()
+    conn.close()
+    return int(row["id"])
+
+
 def _a_turn(db_path):
     conn = db.connect(db_path, ensure_schema=False)
     row = conn.execute(
@@ -228,7 +287,7 @@ def test_ai_status_exposes_default_question():
 
 
 def test_analysis_page_does_not_use_python_only_names():
-    """Разметка не должна ссылаться на питоновские константы.
+    """Разметка и JS не должны ссылаться на питоновские константы.
 
     `DEFAULT_QUESTION` — имя из `ai/engineer.py`; в браузере его нет, и обращение
     к нему валит `loadThread` с `ReferenceError`.
@@ -236,12 +295,125 @@ def test_analysis_page_does_not_use_python_only_names():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    legacy_file = root / "web" / "analysis.html"
-    if legacy_file.exists():
-        page = legacy_file.read_text("utf-8")
-    else:
-        page = (root / "frontend" / "src" / "entities" / "ai-engineer" / "model" / "aiEngineerStore.ts").read_text("utf-8")
+    web = root / "web"
+    page = (web / "analysis.html").read_text("utf-8") if (web / "analysis.html").exists() else ""
+    script = (web / "app" / "analysis.js").read_text("utf-8") if (web / "app" / "analysis.js").exists() else ""
+    if page:
+        assert "DEFAULT_QUESTION" not in page
+    if script:
+        assert "DEFAULT_QUESTION" not in script
+
     assert "DEFAULT_QUESTION" not in page
+    assert "DEFAULT_QUESTION" not in script
+
+
+# -- Этап 3 Garage61: compare / lap_ideal / lap_detail с community-эталоном -----
+
+
+def test_compare_default_is_best_from_refs(api_db):
+    """compare без параметра — против локального best из refs (обратная совместимость)."""
+    out = api.compare(_clean_lap_id(api_db))
+    assert out["reference_kind"] == "best"
+    assert out["reference_lap_id"] is not None
+    assert len(out["delta"]) > 0
+    assert isinstance(out["per_turn"], list)
+
+
+def test_compare_with_explicit_best_string(api_db):
+    """compare?reference=best — эталон из refs (без laps-join)."""
+    out = api.compare(_clean_lap_id(api_db), reference="best")
+    assert out["reference_kind"] == "best"
+    assert out["reference_lap_id"] is not None
+
+
+def test_compare_with_int_reference_is_backward_compatible(api_db):
+    """compare?reference=<lap_id> — int трактуется как lap_id, kind всегда 'best'."""
+    lap_id = _clean_lap_id(api_db)
+    other = _another_clean_lap_id(api_db, lap_id)
+    out = api.compare(lap_id, reference=other)
+    assert out["reference_kind"] == "best"
+    assert out["reference_lap_id"] == other
+
+
+def test_compare_with_community_reference(api_db):
+    """compare?reference=community — эталон из refs, lap_id=None (чужой круг)."""
+    _add_community_lap(api_db, lap_time=55.0, duration=55.0)
+    _reanalyse(api_db)
+
+    out = api.compare(_clean_lap_id(api_db), reference="community")
+    assert out["reference_kind"] == "community"
+    assert out["reference_lap_id"] is None
+    assert out["reference_time"] == pytest.approx(55.0)
+    assert out["reference_duration"] == pytest.approx(55.0)
+    assert len(out["delta"]) > 0
+    assert len(out["per_turn"]) == 3  # три поворота синтетической трассы
+
+
+def test_compare_rejects_invalid_string_reference(api_db):
+    """compare?reference=invalid — 422, понятное сообщение."""
+    with pytest.raises(api.HTTPException) as exc:
+        api.compare(_clean_lap_id(api_db), reference="invalid")
+    assert exc.value.status_code == 422
+
+
+def test_compare_community_404_when_no_ref(api_db):
+    """community-эталона нет в refs — 404, а не падение с KeyError."""
+    with pytest.raises(api.HTTPException) as exc:
+        api.compare(_clean_lap_id(api_db), reference="community")
+    assert exc.value.status_code == 404
+
+
+def test_lap_detail_reference_kind_best_without_community(api_db):
+    """Без community refs в lap_detail — reference_kind='best', lap_id указан."""
+    out = api.lap_detail(_clean_lap_id(api_db))
+    assert out["reference_kind"] == "best"
+    assert out["reference_lap_id"] is not None
+
+
+def test_lap_detail_reference_kind_community_has_priority(api_db):
+    """Есть и best, и community refs — lap_detail отдаёт community (приоритет)."""
+    _add_community_lap(api_db, lap_time=55.0, duration=55.0)
+    _reanalyse(api_db)
+
+    out = api.lap_detail(_clean_lap_id(api_db))
+    assert out["reference_kind"] == "community"
+    assert out["reference_lap_id"] is None  # чужой круг не лежит в laps
+
+
+def test_lap_ideal_includes_community_segments(api_db):
+    """include_community=True (по умолчанию) — сегмент через линию берётся из community.
+
+    synth_session даёт 3 одинаковых локальных круга; community_duration=55 < local
+    duration ~60. Третий сегмент (через линию старт-финиш) у community короче
+    (segment_duration зависит от lap_time на участке через линию), поэтому
+    хотя бы один сегмент идеала окажется community.
+    """
+    _add_community_lap(api_db, lap_time=55.0, duration=55.0, driver="Carol Fastest")
+    out = api.lap_ideal(_clean_lap_id(api_db), scope="all", include_community=True)
+    assert out["included_community"] is True
+    community_segs = [s for s in out["segments"] if s["source_kind"] == "community"]
+    assert community_segs, "должен быть хотя бы один сегмент из community"
+    assert all(s["source_driver"] == "Carol Fastest" for s in community_segs)
+    # best_real остаётся по local_rows — community не "мой" круг.
+    assert all(s["source_kind"] == "local" or s["source_kind"] == "community"
+               for s in out["segments"])
+
+
+def test_lap_ideal_excludes_community_when_flag_false(api_db):
+    """include_community=False — идеал только по своим кругам (прежнее поведение)."""
+    _add_community_lap(api_db, lap_time=55.0, duration=55.0)
+    out = api.lap_ideal(_clean_lap_id(api_db), scope="all", include_community=False)
+    assert out["included_community"] is False
+    assert all(s["source_kind"] == "local" for s in out["segments"])
+    assert all(s["source_driver"] == "" for s in out["segments"])
+
+
+def test_lap_ideal_session_scope_ignores_community(api_db):
+    """scope='session' — community не включается (не привязаны к сессии)."""
+    _add_community_lap(api_db, lap_time=55.0, duration=55.0)
+    out = api.lap_ideal(_clean_lap_id(api_db), scope="session", include_community=True)
+    assert out["included_community"] is False
+    assert all(s["source_kind"] == "local" for s in out["segments"])
 
 
 
