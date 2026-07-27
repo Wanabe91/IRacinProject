@@ -5,6 +5,7 @@ description = "Анализатор мастерства водителя для
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.139.2",
+    "garage61api>=0.0.2",
     "numpy>=2.5.1",
     "pandas>=3.0.3",
     "pyarrow>=25.0.0",

@@ -146,6 +146,60 @@
   .stat-value.good { color: var(--good); }
   .stat-value.bad { color: var(--bad); }
 
+  /* Сегментный переключатель эталона сравнения (Local best / Community). */
+  .ref-selector {
+    display: inline-flex;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.14);
+    background: rgba(255,255,255,.03);
+  }
+
+  .ref-seg {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    background: transparent;
+    border: none;
+    padding: 7px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .15s ease, color .15s ease;
+  }
+
+  .ref-seg:hover:not(:disabled):not(.active) {
+    background: rgba(255,255,255,.05);
+    color: var(--ink);
+  }
+
+  .ref-seg.active {
+    background: rgba(255,45,45,.18);
+    color: #ff7a7a;
+  }
+
+  .ref-seg:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+  }
+
+  /* Бейдж community-сегмента в ideal-таблице. */
+  .g61-badge {
+    display: inline-block;
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: #ff7a7a;
+    background: rgba(255,45,45,.14);
+    border: 1px solid rgba(255,45,45,.35);
+    border-radius: 4px;
+    padding: 1px 5px;
+    vertical-align: middle;
+  }
+
   /* Официальное время круга и время от линии до линии расходятся на первом
      круге гонки — там в официальное входит старт с решётки. Дельта считается
      по линии до линии, поэтому в таких случаях показываем и её. */
@@ -825,6 +879,14 @@
     считаются как обычно.
   </div>
 
+  <!-- Community-эталон Garage61 — отдельная учётка, не iRacing: без входа
+       селектор community выключен. Подсказка ведёт в /settings, вход — OAuth. -->
+  <div class="info-banner" v-if="showCommunityBanner">
+    Community-эталон Garage61 недоступен: нужен вход (и Pro-план) в Garage61.
+    Сравнение идёт против локального лучшего круга. Войти можно в
+    <a href="/settings">настройках</a>.
+  </div>
+
   <div class="topbar">
     <div class="topbar-left">
       <a class="back" href="/main">&larr; iRacing Coach</a>
@@ -864,6 +926,29 @@
         <div class="stat-label">Session Best</div>
         <div class="stat-value big good">{{ fmtTime(session && session.best) }}</div>
       </div>
+
+      <!-- Селектор эталона: Local best (локальный лучший круг) или Community
+           (внешний круг Garage61). Community доступен, только если для связки
+           есть community-эталон (lap_detail.reference_kind='community'); иначе
+           кнопка disabled с тултипом. Выбор перезагружает delta-кривую и
+           overlay скорости эталона (см. watch([lapId, refKind]) в analysis.js). -->
+      <div class="stat">
+        <div class="stat-label">Reference</div>
+        <div class="ref-selector" role="group" aria-label="Reference lap source">
+          <button type="button" class="ref-seg"
+                  :class="{ active: refKind === 'best' }"
+                  :aria-pressed="String(refKind === 'best')"
+                  title="Сравнить с локальным лучшим кругом этой связки"
+                  @click="refKind = 'best'">Local best</button>
+          <button type="button" class="ref-seg"
+                  :class="{ active: refKind === 'community' }"
+                  :disabled="!communityAvailable"
+                  :aria-pressed="String(refKind === 'community')"
+                  :title="communityTitle"
+                  @click="refKind = 'community'">Community</button>
+        </div>
+      </div>
+
       <div class="stat">
         <div class="stat-label">Losing</div>
         <div class="stat-value big" :class="losingClass">{{ losing }}</div>
@@ -1034,12 +1119,19 @@
         </select>
       </div>
       <div class="panel-note" style="margin-bottom:12px">{{ idealSummary }}</div>
-      <div class="seg-head"><span>Turn</span><span class="num">Best</span><span class="num">From lap</span></div>
+      <div class="seg-head"><span>Turn</span><span class="num">Best</span><span class="num">Source</span></div>
       <div class="seg-rows">
         <div v-for="(s, i) in idealSegments" :key="i" class="seg-row">
           <span>{{ s.turn_no == null ? '—' : 'Turn ' + s.turn_no }}</span>
           <span class="num">{{ fmtNum(s.duration_s) }}</span>
-          <span class="seg-source num">#{{ s.source_lap_id }}</span>
+          <!-- Источник сегмента: локальный круг — #id, community — бейдж G61 +
+               имя пилота Garage61 (source_driver). См. IdealSegment в api-types. -->
+          <span class="seg-source num">
+            <template v-if="s.source_kind === 'community'">
+              <span class="g61-badge" :title="s.source_driver ? 'Garage61 · ' + s.source_driver : 'Garage61 community lap'">G61</span>{{ s.source_driver ? ' ' + s.source_driver : '' }}
+            </template>
+            <template v-else>#{{ s.source_lap_id }}</template>
+          </span>
         </div>
       </div>
     </div>

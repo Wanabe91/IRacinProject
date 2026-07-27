@@ -69,7 +69,8 @@ export interface CatalogTrackRow {
 
 export interface CompareResponse {
   lap_id: number;
-  reference_lap_id: number;
+  reference_lap_id: number | null;
+  reference_kind: string;
   lap_time: number;
   reference_time: number;
   lap_duration: number;
@@ -111,6 +112,18 @@ export interface Finding {
   turn_no?: number | null;
 }
 
+export interface Garage61AuthorizeResponse {
+  authorize_url: string;
+  state: string;
+}
+
+export interface Garage61StatusResponse {
+  authenticated: boolean;
+  client_id: string;
+  redirect_uri: string;
+  online: boolean;
+}
+
 export interface IdealLapResponse {
   scope: string;
   lap_count: number;
@@ -118,6 +131,7 @@ export interface IdealLapResponse {
   best_real_duration: number;
   best_real_lap_id: number;
   gain_available: number;
+  included_community?: boolean;
   segments: IdealSegment[];
 }
 
@@ -126,6 +140,8 @@ export interface IdealSegment {
   start_pct: number;
   duration_s: number;
   source_lap_id: number;
+  source_kind?: string;
+  source_driver?: string;
 }
 
 export interface ImportResponse {
@@ -141,6 +157,7 @@ export interface LapDetailResponse {
   metrics: Record<string, number | null>;
   findings: Finding[];
   reference_lap_id?: number | null;
+  reference_kind?: string | null;
   track_map?: TrackMap | null;
 }
 
@@ -201,6 +218,7 @@ export interface ProfileResponse {
   skills: ProfileSkill[];
   best_laps: ProfileBestLap[];
   career: Record<string, unknown> | null;
+  garage61?: Record<string, unknown> | null;
 }
 
 export interface ProfileSkill {

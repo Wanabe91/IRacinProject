@@ -14,11 +14,13 @@
  * @typedef {import('/static/api-types').CompareResponse} CompareResponse
  * @typedef {import('/static/api-types').LapTraceResponse} LapTraceResponse
  * @typedef {import('/static/api-types').IdealLapResponse} IdealLapResponse
+ * @typedef {import('/static/api-types').IdealSegment} IdealSegment
  * @typedef {import('/static/api-types').AiStatusResponse} AiStatusResponse
  * @typedef {import('/static/api-types').SetupResponse} SetupResponse
  * @typedef {import('/static/api-types').ThreadRow} ThreadRow
  * @typedef {import('/static/api-types').ThreadDetailResponse} ThreadDetailResponse
  * @typedef {import('/static/api-types').AuthStatusResponse} AuthStatusResponse
+ * @typedef {import('/static/api-types').Garage61StatusResponse} Garage61StatusResponse
  * @typedef {import('/static/api-types').ImportResponse} ImportResponse
  */
 
@@ -51,6 +53,17 @@ createApp({
       () => authStatus.value !== null && !(authStatus.value.authenticated && authStatus.value.online)
     );
 
+    // Эталон сравнения: локальный лучший круг ("best") или community-круг
+    // Garage61 ("community"). Инициализируется из lap_detail.reference_kind
+    // (бэкенд ставит community приоритетнее, когда он есть) при загрузке круга;
+    // пилот переключает вручную сегментным контролом в шапке.
+    const refKind = ref(/** @type {"best" | "community"} */ ("best"));
+
+    // Статус Garage61 — нужен для disabled-состояния селектора community и для
+    // баннера «community недоступен». null, пока не спросили; сбой не роняет
+    // страницу (мягкая деградация по образцу authStatus).
+    const g61Status = ref(null);
+
     // Загрузчики ниже ошибки поштучно не ловят: любая непойманная — поломка, и
     // место ей одно, в баннере наверху. Молча гасить их нельзя — так пустой
     // экран выдаёт себя за «данных нет».
@@ -66,7 +79,6 @@ createApp({
 
     // Гонка ответов: при быстром переключении кругов ответ по старому кругу
     // может прийти позже нового. Считаем актуальным только последний запрос.
-    let lapSeq = 0;
     let idealSeq = 0;
 
     // ---------- форматирование ----------
@@ -133,6 +145,16 @@ createApp({
         authStatus.value = { authenticated: false, online: false };
       }
 
+      // Garage61-статус — та же категория «необязательного обогащения»:
+      // селектор community и баннер строятся по нему, но его отсутствие не
+      // должно ронять локальный разбор. optional() гасит 404, остальное —
+      // тихий null.
+      try {
+        g61Status.value = await api.getGarage61Status();
+      } catch (e) {
+        g61Status.value = null;
+      }
+
       await reloadSessions();
     });
 
@@ -142,26 +164,58 @@ createApp({
       lapId.value = laps.value.length ? laps.value[0].id : null;
     });
 
-    watch(lapId, async (id) => {
-      const seq = ++lapSeq;
-      detail.value = comparison.value = trace.value = refTrace.value = trackMap.value = null;
-      error.value = null;
+    // Один наблюдатель на [lapId, refKind]: смена круга грузит всё (детали,
+    // трассировку, compare, ref-trace), смена эталона — только compare и
+    // ref-trace. Та же защита от устаревшего ответа (loadSeq): при быстром
+    // переключении кругов или эталона ответ по старому состоянию отбрасывается.
+    let loadSeq = 0;
+    watch([lapId, refKind], async ([id, kind], [prevId]) => {
+      const seq = ++loadSeq;
+      const lapChanged = id !== prevId;
+      if (lapChanged) {
+        detail.value = comparison.value = trace.value = refTrace.value = trackMap.value = null;
+        error.value = null;
+      } else {
+        // Сменился только эталон — детали круга и своя трассировка остаются,
+        // перерисовывать нужно лишь delta-кривую и overlay скорости эталона.
+        comparison.value = refTrace.value = null;
+      }
       if (id == null) return;
 
-      const [d, c, t] = await Promise.all([
-        api.getLapDetail(id),
-        optional(api.getCompare(id)),
-        api.getLapTrace(id, "Speed,Throttle,Brake"),
-      ]);
-      if (seq !== lapSeq) return;
-      detail.value = d;
-      comparison.value = c;
-      trace.value = t;
-      trackMap.value = d.track_map;
+      if (lapChanged) {
+        const [d, t] = await Promise.all([
+          api.getLapDetail(id),
+          api.getLapTrace(id, "Speed,Throttle,Brake"),
+        ]);
+        if (seq !== loadSeq) return;
+        detail.value = d;
+        trace.value = t;
+        trackMap.value = d.track_map;
 
-      if (c) {
+        // Бэкенд ставит community приоритетнее best, когда он есть (см.
+        // api.py LapDetailResponse.reference_kind). Подтягиваем селектор к
+        // этому выбору на каждом новом круге; ручное переключение пилота
+        // переписывает это значение до следующей смены круга.
+        const backendKind = d.reference_kind === "community" ? "community" : "best";
+        if (refKind.value !== backendKind) {
+          refKind.value = backendKind;
+          return; // повторный запуск наблюдателя загрузит compare для нового kind
+        }
+      }
+
+      const c = await optional(api.getCompare(id, kind));
+      if (seq !== loadSeq) return;
+      comparison.value = c;
+
+      // Overlay скорости эталона: запрашивается по laps.id. У community
+      // reference_lap_id === null — community-круг живёт в отдельной таблице
+      // и не имеет /api/laps/{id}/trace (такой ручки нет, см. план Этап 4).
+      // Поэтому для community overlay намеренно НЕ рисуем: график скорости
+      // показывает свою кривую, а разница видна по delta-кривой ниже. Это
+      // сознательное упрощение, а не пропуск фичи.
+      if (c && c.reference_lap_id != null) {
         const r = await api.getLapTrace(c.reference_lap_id, "Speed");
-        if (seq === lapSeq) refTrace.value = r;
+        if (seq === loadSeq) refTrace.value = r;
       }
     });
 
@@ -509,8 +563,38 @@ createApp({
     const metrics = computed(() => (detail.value ? detail.value.metrics : {}));
     const metricCount = computed(() => Object.keys(metrics.value).length);
 
-    const refLabel = computed(() =>
-      comparison.value ? `Reference lap #${comparison.value.reference_lap_id}` : "Reference lap"
+    const refLabel = computed(() => {
+      if (refKind.value === "community") return "Community (Garage61)";
+      const ref = comparison.value ? comparison.value.reference_lap_id : null;
+      return ref ? `Local best lap #${ref}` : "Local best";
+    });
+
+    // Community-эталон доступен, только если он есть для этой связки трасса+
+    // машина: бэкенд выставляет lap_detail.reference_kind='community', когда
+    // community-круг найден и быстрее локального. Иначе селектор community
+    // выключен — compare?reference=community всё равно вернул бы 404.
+    const communityAvailable = computed(
+      () => detail.value != null && detail.value.reference_kind === "community"
+    );
+
+    // Подсказка для disabled-кнопки community: объясняет причину.
+    const communityTitle = computed(() => {
+      if (communityAvailable.value) return "Сравнить с community-эталоном Garage61";
+      const authed = g61Status.value && g61Status.value.authenticated;
+      return authed
+        ? "Для этой связки нет community-круга быстрее вашего"
+        : "Нужен вход в Garage61 и Pro — раздел Settings";
+    });
+
+    // Плашка «community недоступен»: показывается, когда для текущего круга
+    // community-эталона нет И пилот не вошёл в Garage61 — то есть случай, где
+    // вход мог бы что-то изменить. Authed-пилот без community-эталона плашку
+    // не видит (Pro есть, просто чужих быстрых кругов под связку не нашлось).
+    const showCommunityBanner = computed(
+      () =>
+        !communityAvailable.value &&
+        g61Status.value != null &&
+        !g61Status.value.authenticated
     );
 
     const losing = computed(() =>
@@ -565,10 +649,13 @@ createApp({
       if (!i) return "No clean laps available to build an ideal lap.";
       // «Резерв» — сколько лежит между лучшим реальным кругом и идеальным:
       // время, которое пилот уже показывал, но раскидал по разным кругам.
-      return (
+      let s =
         `Ideal ${fmtTime(i.ideal_time)} from ${i.lap_count} clean laps · ` +
-        `best real ${fmtTime(i.best_real_duration)} · reserve ${fmtNum(i.gain_available)}s`
-      );
+        `best real ${fmtTime(i.best_real_duration)} · reserve ${fmtNum(i.gain_available)}s`;
+      // included_community=true — в сборку идеала вошли community-сегменты
+      // Garage61 (значит, и в таблице ниже такие сегменты помечены бейджем).
+      if (i.included_community) s += " · incl. Garage61";
+      return s;
     });
 
     const idealGain = computed(() =>
@@ -662,6 +749,7 @@ createApp({
     return {
       error,
       authStatus, showOfflineBanner,
+      refKind, g61Status, communityAvailable, communityTitle, showCommunityBanner,
       sessions, sessionId, laps, lapId, idealScope,
       importing, importStatus, runImport,
       session, lap, findings, metrics, metricCount, trackMap,

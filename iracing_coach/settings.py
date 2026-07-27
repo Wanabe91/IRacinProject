@@ -51,6 +51,27 @@ class AppSettings:
     live_fuel_avg_laps: int = 3
     #: Realtime-стратег: запас топлива в кругах, с которым планируем дойти до конца.
     live_fuel_margin_laps: float = 1.0
+    #: Учётка Garage61 онлайн-слоя. client_id и redirect_uri — не секреты, лежат
+    #: здесь (garage61/credentials.py); client_secret и refresh_token — в keyring.
+    #: Пусто — вход не выполнен. Вход — OAuth2 authorization_code + PKCE (не
+    #: password_grant, как у iRacing): см. garage61/oauth.py.
+    garage61_client_id: str = ""
+    #: OAuth2 redirect_uri приложения Garage61. Не секрет — лежит здесь рядом с
+    #: client_id. По умолчанию локальный callback дашборда; на него Garage61
+    #: возвращает пилота с `code` после разрешения.
+    garage61_redirect_uri: str = "http://localhost:8712/api/garage61/callback"
+    #: ISO-время (UTC) истечения текущего refresh-токена Garage61. Пусто, если
+    #: Garage61 не прислал срок жизни или входа ещё не было. Как и у iRacing,
+    #: refresh-токен — дефицитный ресурс, и дедлайн стоит видеть заранее
+    #: (`cmd_garage61_status`).
+    garage61_refresh_expires_at: str = ""
+    #: Garage61: тянуть круги тех, на кого подписан (following). True по умолчанию —
+    #: это основной источник community-эталонов (мои круги на Garage61 дублируют
+    #: локальный best и ценности не несут).
+    garage61_following: bool = True
+    #: Garage61: список slug'ов команд через запятую ("team-a,team-b") для расширения
+    #: выборки кругов за пределы following. Пусто — только following.
+    garage61_teams: str = ""
 
 
 def load(path: str | Path | None = None) -> AppSettings:

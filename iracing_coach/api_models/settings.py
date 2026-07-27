@@ -168,6 +168,9 @@ class ProfileResponse(BaseModel):
     `None` если онлайн-данных нет. Форма снимка не моделируется жёстко: это
     сторонний объект iRacing, который может меняться без миграций на нашей
     стороне.
+
+    `garage61` — снимок статистики из `garage61_profile.snapshot` (тоже
+    произвольный JSON); `None`, если Garage61-sync не запускали или учётки нет.
     """
 
     driver: DriverIdentity
@@ -175,3 +178,4 @@ class ProfileResponse(BaseModel):
     skills: list[ProfileSkill]
     best_laps: list[ProfileBestLap]
     career: dict[str, Any] | None
+    garage61: dict[str, Any] | None = None

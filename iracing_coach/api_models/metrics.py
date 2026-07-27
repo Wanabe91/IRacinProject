@@ -43,6 +43,9 @@ class LapDetailResponse(BaseModel):
     metrics: dict[str, float | None]
     findings: list[Finding]
     reference_lap_id: int | None = None
+    #: Вид эталона для сравнения ('best'/'community'); None — эталона нет.
+    #: community приоритетнее best (см. lap_detail).
+    reference_kind: str | None = None
     track_map: TrackMap | None = None
 
 
@@ -65,7 +68,10 @@ class CompareResponse(BaseModel):
     """`GET /api/compare` — дельта круга к эталону: кривая и разложение по поворотам."""
 
     lap_id: int
-    reference_lap_id: int
+    reference_lap_id: int | None
+    #: Вид эталона: 'best' (локальный) или 'community' (Garage61). Для community
+    #: lap_id=NULL — чужой круг не лежит в laps, и фронт различает источник по kind.
+    reference_kind: str
     lap_time: float
     reference_time: float
     lap_duration: float
@@ -81,13 +87,16 @@ class IdealSegment(BaseModel):
 
     Это JSON-форма ответа, а не `IdealSegment` из `metrics/delta.py`: наружу
     уходят `start_pct` (доля круга) и `source_lap_id` (id в БД), а не внутренние
-    `start_idx`/`source`.
+    `start_idx`/`source`. `source_kind` различает свои круги и community: у
+    community `source_lap_id` — это `community_laps.id`, а не `laps.id`.
     """
 
     turn_no: int | None = None
     start_pct: float
     duration_s: float
     source_lap_id: int
+    source_kind: str = "local"
+    source_driver: str = ""
 
 
 class IdealLapResponse(BaseModel):
@@ -99,4 +108,7 @@ class IdealLapResponse(BaseModel):
     best_real_duration: float
     best_real_lap_id: int
     gain_available: float
+    #: Подключена ли community-выборка (Garage61). True только при scope='all'
+    #: и include_community=True (по умолчанию), и в БД есть community-круги связки.
+    included_community: bool = False
     segments: list[IdealSegment]

@@ -27,6 +27,7 @@ def build(facts: SessionFacts) -> dict:
         "balance": facts.balance(),
         "notes": facts.notes(),
         "past_summaries": facts.past_engineer_summaries(),
+        "community_setups": facts.community_setup_references(),
     }
 
 
@@ -102,6 +103,37 @@ def _render_past_summaries(summaries: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _render_community_setups(setups: list[dict]) -> str:
+    """Топ-2 ближайших по условиям community-сетапа.
+
+    Досье идёт в контекст модели, поэтому экономим токены: водитель + время +
+    краткая сводка условий. ``distance`` включаем как «близость 0..1» — меньше
+    значит ближе к текущей сессии. ``None`` (общих осей условий нет) — пишем
+    «условия не сравнить», чтобы модель не делала вид, что ранжирование строгое.
+    """
+    if not setups:
+        return "  нет community-сетапов под эту связку"
+    lines = []
+    for s in setups[:2]:
+        conds = s.get("conditions") or {}
+        bits = []
+        if conds.get("track_temp") is not None:
+            bits.append(f"трасса {conds['track_temp']}°C")
+        if conds.get("air_temp") is not None:
+            bits.append(f"воздух {conds['air_temp']}°C")
+        if conds.get("track_wetness") is not None:
+            bits.append(f"влажность {conds['track_wetness']}")
+        cond_str = ", ".join(bits) or "условия неизвестны"
+        distance = s.get("distance")
+        closeness = (
+            f"близость {distance:.2f}" if distance is not None else "условия не сравнить"
+        )
+        lines.append(
+            f"  {s['driver_name']}, {s['lap_time']} с ({cond_str}; {closeness})"
+        )
+    return "\n".join(lines)
+
+
 def render(dossier: dict) -> str:
     """Досье в текст промпта. Порядок и формат фиксированы."""
     return "\n\n".join([
@@ -114,5 +146,6 @@ def render(dossier: dict) -> str:
         "## Баланс\n" + _render_balance(dossier["balance"]),
         "## Заметки пилота\n" + _render_notes(dossier["notes"]),
         "## Прошлые разборы (эта трасса и машина)\n" + _render_past_summaries(dossier.get("past_summaries", [])),
+        "## Ориентир по сетапу (community)\n" + _render_community_setups(dossier.get("community_setups", [])),
     ])
 

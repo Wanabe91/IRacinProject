@@ -481,7 +481,7 @@ def test_v5_migration_preserves_manual_turns(tmp_path):
 def test_v5_database_gains_live_advice_table(tmp_path):
     """v5 → v6: таблица live_advice создаётся, версия доходит до текущей."""
     path = tmp_path / "v5.db"
-    conn = db.connect(path)  # свежая БД сразу на SCHEMA_VERSION
+    conn = db.connect(path)  # свежая БД уже на SCHEMA_VERSION
     conn.execute("PRAGMA user_version = 5")  # откатываем метку версии на v5
     conn.execute("DROP TABLE IF EXISTS live_advice")
     conn.commit()
@@ -492,3 +492,65 @@ def test_v5_database_gains_live_advice_table(tmp_path):
     assert {"id", "session_ref", "event", "snapshot", "text", "created_at"} <= cols
     assert db.schema_version(conn) == db.SCHEMA_VERSION
     conn.close()
+
+
+# -- миграция v6 -> v7 -------------------------------------------------------
+
+
+def test_v6_database_gains_garage61_tables(tmp_path):
+    """v6 → v7: таблицы Garage61 и колонки refs появляются, версия доходит до текущей."""
+    path = tmp_path / "v6.db"
+    conn = db.connect(path)  # свежая БД сразу на SCHEMA_VERSION
+    # Откатываем метку версии и удаляем то, что должен создать шаг v7.
+    conn.execute("PRAGMA user_version = 6")
+    for table in ("community_laps", "garage61_profile", "community_setups"):
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+    # Убираем новые колонки refs, перестроив таблицу в v6-форме.
+    conn.execute("ALTER TABLE refs RENAME TO refs__v6")
+    conn.execute(
+        "CREATE TABLE refs ("
+        " id INTEGER PRIMARY KEY,"
+        " track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,"
+        " car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,"
+        " kind TEXT NOT NULL DEFAULT 'best',"
+        " lap_id INTEGER REFERENCES laps(id) ON DELETE CASCADE,"
+        " trace_path TEXT NOT NULL DEFAULT '',"
+        " created_at TEXT NOT NULL DEFAULT (datetime('now')),"
+        " UNIQUE (track_id, car_id, kind))"
+    )
+    conn.execute("INSERT INTO refs (id, track_id, car_id, kind, lap_id, trace_path, created_at)"
+                " SELECT id, track_id, car_id, kind, lap_id, trace_path, created_at FROM refs__v6")
+    conn.execute("DROP TABLE refs__v6")
+    conn.commit()
+    conn.close()
+
+    conn = db.connect(path)  # миграция до текущей
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert {"community_laps", "garage61_profile", "community_setups"} <= tables
+    refs_cols = db._columns(conn, "refs")
+    assert {"lap_time", "duration_s"} <= refs_cols
+    # Колонки nullable: пилоту не должны попасться NOT NULL-записи без значения.
+    notnull = {row["name"]: row["notnull"] for row in conn.execute("PRAGMA table_info(refs)")}
+    assert notnull["lap_time"] == 0
+    assert notnull["duration_s"] == 0
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    conn.close()
+
+
+def test_old_database_reaches_garage61_tables(tmp_path):
+    """Полный путь v1 → v7 создаёт таблицы Garage61 и колонки refs."""
+    path = make_v1_db(tmp_path / "old.db")
+    db.connect(path).close()
+
+    conn = _raw(path)
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    refs_cols = db._columns(conn, "refs")
+    conn.close()
+    assert {"community_laps", "garage61_profile", "community_setups"} <= tables
+    assert {"lap_time", "duration_s"} <= refs_cols

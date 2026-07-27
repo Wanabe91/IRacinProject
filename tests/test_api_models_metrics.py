@@ -66,6 +66,7 @@ def _lap_detail_dict() -> dict:
             },
         ],
         "reference_lap_id": 10,
+        "reference_kind": "best",
         "track_map": {
             "base": "https://dq1dan1cmyzer.cloudfront.net/trackurlbase/silverstone",
             "layers": {
@@ -156,6 +157,7 @@ def _compare_dict() -> dict:
     return {
         "lap_id": 42,
         "reference_lap_id": 10,
+        "reference_kind": "best",
         "lap_time": 84.123,
         "reference_time": 83.5,
         "lap_duration": 84.5,
@@ -201,10 +203,14 @@ def _ideal_dict() -> dict:
         "best_real_duration": 83.6,
         "best_real_lap_id": 10,
         "gain_available": 1.6,
+        "included_community": False,
         "segments": [
-            {"turn_no": 1, "start_pct": 0.0, "duration_s": 12.0, "source_lap_id": 10},
-            {"turn_no": 2, "start_pct": 0.25, "duration_s": 8.5, "source_lap_id": 11},
-            {"turn_no": None, "start_pct": 0.95, "duration_s": 3.0, "source_lap_id": 12},
+            {"turn_no": 1, "start_pct": 0.0, "duration_s": 12.0, "source_lap_id": 10,
+             "source_kind": "local", "source_driver": ""},
+            {"turn_no": 2, "start_pct": 0.25, "duration_s": 8.5, "source_lap_id": 11,
+             "source_kind": "local", "source_driver": ""},
+            {"turn_no": None, "start_pct": 0.95, "duration_s": 3.0, "source_lap_id": 12,
+             "source_kind": "local", "source_driver": ""},
         ],
     }
 

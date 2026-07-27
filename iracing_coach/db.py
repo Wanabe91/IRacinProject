@@ -127,6 +127,12 @@ CREATE TABLE IF NOT EXISTS refs (
     lap_id        INTEGER REFERENCES laps(id) ON DELETE CASCADE,
     trace_path    TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Время круга эталона и длительность от линии до линии. Для best-эталона
+    -- дублирует laps.lap_time/duration_s, но у community-эталона (lap_id=NULL,
+    -- Этап 2) ссылаться на laps неоткуда — здесь путь чтения эталона унифицируется
+    -- (R6, Этап 3). Nullable: у старых best-записей до миграции v7 их нет.
+    lap_time      REAL,
+    duration_s    REAL,
     UNIQUE (track_id, car_id, kind)
 );
 
@@ -220,6 +226,49 @@ CREATE INDEX IF NOT EXISTS idx_laps_session ON laps(session_id);
 CREATE INDEX IF NOT EXISTS idx_findings_lap ON findings(lap_id);
 CREATE INDEX IF NOT EXISTS idx_turn_metrics_lap ON turn_metrics(lap_id);
 CREATE INDEX IF NOT EXISTS idx_ai_messages_thread ON ai_messages(thread_id);
+
+-- Топ-N community-кругов связки трасса+машина (v7): пул для ideal_lap и источник
+-- одиночного community-эталона. НЕ в laps/sessions — иначе замутятся списки и
+-- сводка. `trace_path` ведёт на `data/laps/garage61/<g61_lap_id>.parquet`;
+-- `conditions` — JSON температуры/погоды/топлива из ответа /laps.
+CREATE TABLE IF NOT EXISTS community_laps (
+    id           INTEGER PRIMARY KEY,
+    track_id     INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id       INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id   TEXT NOT NULL,
+    driver_name  TEXT NOT NULL DEFAULT '',
+    lap_time     REAL NOT NULL,
+    duration_s   REAL NOT NULL,
+    trace_path   TEXT NOT NULL,
+    conditions   TEXT NOT NULL DEFAULT '{}',
+    fetched_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
+
+-- Профиль пилота на Garage61 одним JSON-снимком (v7): набор полей будет расти,
+-- и гонять миграцию под каждое — та же боль, из-за которой метрики в длинном
+-- формате. Ключ жёстко = 1: учётка одна на базу.
+CREATE TABLE IF NOT EXISTS garage61_profile (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    snapshot   TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Сетапы community-кругов (v7): плоский JSON по каждому кругу, что видел
+-- Garage61. Здесь только регистрация (Этап 5 наполнит); bảng создаётся сейчас,
+-- чтобы свежая и мигрированная базы совпадали по форме.
+CREATE TABLE IF NOT EXISTS community_setups (
+    id          INTEGER PRIMARY KEY,
+    track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id      INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id  TEXT NOT NULL,
+    driver_name TEXT NOT NULL DEFAULT '',
+    lap_time    REAL NOT NULL,
+    setup_json  TEXT NOT NULL DEFAULT '{}',
+    conditions  TEXT NOT NULL DEFAULT '{}',
+    fetched_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
 """
 
 DEFAULT_DB_PATH = Path("data/iracing.db")
@@ -233,7 +282,7 @@ DEFAULT_DB_PATH = Path("data/iracing.db")
 # Поэтому форма схемы пронумерована, номер лежит в самом файле базы
 # (`PRAGMA user_version`), а расхождение — явная ошибка, а не пустой ответ.
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 """Форма схемы, которую ждёт этот код."""
 
 BASELINE_VERSION = 1
@@ -516,12 +565,69 @@ def _add_live_advice(conn: sqlite3.Connection) -> None:
     conn.executescript(_LIVE_ADVICE_V6)
 
 
+# Форма таблиц онлайн-слоя Garage61 на версии 7. Снимок скопирован, а не собран
+# из `SCHEMA`, по той же причине, что и предыдущие шаги: следующая правка `SCHEMA`
+# не должна задним числом менять смысл этого перехода.
+_GARAGE61_TABLES_V7 = """
+CREATE TABLE IF NOT EXISTS community_laps (
+    id           INTEGER PRIMARY KEY,
+    track_id     INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id       INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id   TEXT NOT NULL,
+    driver_name  TEXT NOT NULL DEFAULT '',
+    lap_time     REAL NOT NULL,
+    duration_s   REAL NOT NULL,
+    trace_path   TEXT NOT NULL,
+    conditions   TEXT NOT NULL DEFAULT '{}',
+    fetched_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
+
+CREATE TABLE IF NOT EXISTS garage61_profile (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    snapshot   TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS community_setups (
+    id          INTEGER PRIMARY KEY,
+    track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    car_id      INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+    g61_lap_id  TEXT NOT NULL,
+    driver_name TEXT NOT NULL DEFAULT '',
+    lap_time    REAL NOT NULL,
+    setup_json  TEXT NOT NULL DEFAULT '{}',
+    conditions  TEXT NOT NULL DEFAULT '{}',
+    fetched_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (track_id, car_id, g61_lap_id)
+);
+"""
+
+
+def _add_garage61_tables(conn: sqlite3.Connection) -> None:
+    """v6 -> v7: таблицы Garage61 (community_laps, профиль, сетапы) и колонки refs.
+
+    Новые таблицы создаются штатно (`CREATE TABLE IF NOT EXISTS`), данные не
+    трогаются. Колонки на `refs` — nullable (нет дефолта и NOT NULL намеренно):
+    у best-эталона они дублируют `laps.lap_time`/`duration_s`, а у
+    community-эталона (`lap_id=NULL`, Этап 2) — единственный источник времени.
+    `ALTER TABLE ADD COLUMN` перестройку не требует.
+    """
+    conn.executescript(_GARAGE61_TABLES_V7)
+    refs = _columns(conn, "refs")
+    if "lap_time" not in refs:
+        conn.execute("ALTER TABLE refs ADD COLUMN lap_time REAL")
+    if "duration_s" not in refs:
+        conn.execute("ALTER TABLE refs ADD COLUMN duration_s REAL")
+
+
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (2, "разметка поворотов на связку трасса+машина", _turns_to_car_scope),
     (3, "таблицы ИИ-слоя: setups, ai_threads, ai_messages", _add_ai_tables),
     (4, "идентичность пилота на sessions", _add_driver_identity),
     (5, "онлайн-слой: каталоги, профиль, колонки-связки", _add_webdata_tables),
     (6, "лог подсказок realtime-стратега: live_advice", _add_live_advice),
+    (7, "Garage61: community_laps/garage61_profile/community_setups + refs.lap_time/duration_s", _add_garage61_tables),
 )
 """Шаги «до какой версии» -> «что сделать», по возрастанию версии.
 

@@ -239,6 +239,15 @@ wheels = [
 ]
 
 [[package]]
+name = "garage61api"
+version = "0.0.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a0/c8/da48ca4e40116d25a649ca85f2eeb0daa5b378a70bd33654ed406cc0e594/garage61api-0.0.2.tar.gz", hash = "sha256:4994454e2f58a59f49051bf9027dc1990bce2fbcf24ba682e64f2a4f66da75be", size = 12272, upload-time = "2025-01-14T09:53:45.962Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/84/1d/147c3a71e73ccd18017f9a2edf477a2ab3fd01fd43f74cd34259e3083927/garage61api-0.0.2-py3-none-any.whl", hash = "sha256:baea6e70aa4c642e93ebd694522319551e3a20001e1b8360a99e96a8b957fd98", size = 11496, upload-time = "2025-01-14T09:53:43.738Z" },
+]
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -300,6 +309,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "fastapi" },
+    { name = "garage61api" },
     { name = "iracingdataapi" },
     { name = "keyring" },
     { name = "numpy" },
@@ -321,6 +331,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = ">=0.69.0" },
     { name = "fastapi", specifier = ">=0.139.2" },
+    { name = "garage61api", specifier = ">=0.0.2" },
     { name = "iracingdataapi", specifier = ">=1.2.4" },
     { name = "keyring", specifier = ">=25.0.0" },
     { name = "numpy", specifier = ">=2.5.1" },

@@ -15,6 +15,8 @@
  * @typedef {import('/static/api-types').ProviderTestResponse} ProviderTestResponse
  * @typedef {import('/static/api-types').ProviderKeyDeleteResponse} ProviderKeyDeleteResponse
  * @typedef {import('/static/api-types').AppSettingsSaveResponse} AppSettingsSaveResponse
+ * @typedef {import('/static/api-types').Garage61StatusResponse} Garage61StatusResponse
+ * @typedef {import('/static/api-types').Garage61AuthorizeResponse} Garage61AuthorizeResponse
  */
 
 const { createApp, ref, reactive, onMounted } = Vue;
@@ -44,6 +46,50 @@ createApp({
     const auth = reactive({ authenticated: false, email: "", client_id: "", online: false, last_sync: null });
     const syncing = ref(false);
     const syncMsg = ref("");
+
+    // Garage61 — второй онлайн-источник рядом с iRacing: внешние эталоны для
+    // дашборда /analysis. Учётка отдельная (OAuth authorization-code с PKCE),
+    // client_id/redirect_uri конфигурируются через CLI `garage61 login` (Этап 1);
+    // здесь — только статус и вход/выход. Зеркало блока iRacing выше.
+    const g61 = reactive({
+      authenticated: false, client_id: "", redirect_uri: "", online: false,
+    });
+    const g61Busy = ref(false);
+    const g61Msg = ref("");
+
+    async function loadG61() {
+      try {
+        Object.assign(g61, await api.getGarage61Status());
+      } catch (err) {
+        // статус Garage61 не блокирует остальные настройки
+      }
+    }
+
+    async function g61Login() {
+      if (g61Busy.value) return;
+      g61Busy.value = true;
+      g61Msg.value = "";
+      try {
+        const res = await api.garage61Authorize();
+        // OAuth-танец: браузер уходит на Garage61, возвращается по callback,
+        // который редиректит обратно на /settings — там loadG61 в onMounted
+        // подхватит новый статус. g61Busy не сбрасываем: страница всё равно
+        // уходит.
+        window.location.href = res.authorize_url;
+      } catch (err) {
+        g61Msg.value = "Не удалось начать вход Garage61: " + (err.message || err);
+        g61Busy.value = false;
+      }
+    }
+
+    async function g61Logout() {
+      try {
+        await api.garage61Logout();
+        await loadG61();
+      } catch (err) {
+        g61Msg.value = "Выход не удался: " + (err.message || err);
+      }
+    }
 
     async function loadAuth() {
       try {
@@ -150,10 +196,11 @@ createApp({
       }
     }
 
-    onMounted(() => { loadSettings(); loadAuth(); });
+    onMounted(() => { loadSettings(); loadAuth(); loadG61(); });
     return { loaded, loadError, busy, saved, telemetryDefault, telemetry_valid,
              provider, app, checkTelemetry, saveAll,
              showKey, testStatus, testError, testProvider, clearKey,
-             auth, syncing, syncMsg, doSync, doLogout };
+             auth, syncing, syncMsg, doSync, doLogout,
+             g61, g61Busy, g61Msg, g61Login, g61Logout };
   },
 }).mount("#app");

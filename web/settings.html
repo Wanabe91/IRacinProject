@@ -269,6 +269,34 @@
         <span class="hint" v-if="syncMsg">{{ syncMsg }}</span>
       </div>
 
+      <!-- GARAGE61 — внешний эталон для дашборда /analysis. Зеркало блока iRacing:
+           та же разметка/классы, отдельная учётка. Вход — OAuth authorization-
+           code: кнопка уводит на Garage61, callback возвращает на /settings. -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-dot" :class="g61.authenticated ? 'accent' : 'muted'"></span>
+          <span class="card-title">Garage61</span>
+        </div>
+
+        <div class="pill" :class="g61.authenticated ? (g61.online ? 'ok' : 'bad') : 'neutral'">
+          <span class="led"></span>
+          <span v-if="g61.authenticated">Вход выполнен · {{ g61.online ? 'online' : 'offline' }}</span>
+          <span v-else>Не выполнен вход</span>
+        </div>
+
+        <span class="hint" v-if="g61.authenticated">Client ID: {{ g61.client_id }}</span>
+        <span class="hint" v-if="g61.redirect_uri">Redirect: {{ g61.redirect_uri }}</span>
+        <span class="hint" v-if="!g61.authenticated">Внешние эталоны (community-круги тиммейтов) для дашборда анализа.</span>
+
+        <div class="row">
+          <button class="mini-btn" :disabled="g61Busy" @click="g61Login">
+            {{ g61Busy ? '…' : (g61.authenticated ? 'Перевойти' : 'Войти в Garage61') }}
+          </button>
+          <button class="mini-btn" v-if="g61.authenticated" @click="g61Logout">Выйти</button>
+        </div>
+        <span class="hint" v-if="g61Msg" style="color:#e8a0a0">{{ g61Msg }}</span>
+      </div>
+
       <!-- FILE PATHS -->
       <div class="card">
         <div class="card-head">

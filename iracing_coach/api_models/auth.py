@@ -86,3 +86,28 @@ class AuthStatusResponse(BaseModel):
     client_id: str
     online: bool
     last_sync: str
+
+
+class Garage61AuthorizeResponse(BaseModel):
+    """`GET /api/garage61/authorize` — URL и state начала OAuth-танца (PKCE).
+
+    `state` возвращается отдельно, чтобы фронт мог показать его при callback
+    (дополнительно к серверной сверке в `complete_authorize`). `expires_in`
+    PKCE-сессии в ответ не идёт: это внутренняя деталь, фронт просто ждёт
+    callback."""
+
+    authorize_url: str
+    state: str
+
+
+class Garage61StatusResponse(BaseModel):
+    """`GET /api/garage61/status` — состояние входа для фронта.
+
+    `authenticated` и `online` — булевы срезы `garage61_auth` (как у iRacing);
+    `client_id`/`redirect_uri` — строки из настроек (показывают, что приложение
+    сконфигурировано)."""
+
+    authenticated: bool
+    client_id: str
+    redirect_uri: str
+    online: bool

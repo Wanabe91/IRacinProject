@@ -53,6 +53,8 @@
  * @typedef {import('/static/api-types').CatalogCarRow} CatalogCarRow
  * @typedef {import('/static/api-types').CatalogTrackRow} CatalogTrackRow
  * @typedef {import('/static/api-types').TurnRow} TurnRow
+ * @typedef {import('/static/api-types').Garage61AuthorizeResponse} Garage61AuthorizeResponse
+ * @typedef {import('/static/api-types').Garage61StatusResponse} Garage61StatusResponse
  */
 
 // -- Входные тела (нет в api-types.d.ts — описываем локально) ---------------
@@ -262,8 +264,12 @@ async function getLapTrace(lapId, channels) {
 
 /**
  * Дельта круга к эталону: кривая по дистанции и разложение по поворотам.
+ *
+ * `reference` выбирает эталон: число (id круга), `"best"` (локальный лучший,
+ * дефолт бэкенда) или `"community"` (внешний круг Garage61). Без аргумента —
+ * бэкенд дефолтит к `best`.
  * @param {number} lapId
- * @param {number} [reference]
+ * @param {number | "best" | "community"} [reference]
  * @returns {Promise<CompareResponse>}
  */
 async function getCompare(lapId, reference) {
@@ -275,13 +281,20 @@ async function getCompare(lapId, reference) {
 
 /**
  * Идеальный круг: лучшие участки чистых кругов связки трасса+машина.
+ *
+ * `includeCommunity=false` явно исключает community-сегменты Garage61 (по
+ * умолчанию бэкенд включает их для `scope=all`; `scope=session` игнорирует
+ * флаг — community всегда только кросс-сессионные).
  * @param {number} lapId
  * @param {string} [scope]
+ * @param {boolean} [includeCommunity]
  * @returns {Promise<IdealLapResponse>}
  */
-async function getIdealLap(lapId, scope) {
+async function getIdealLap(lapId, scope, includeCommunity) {
   const s = scope || "all";
-  return get(`/api/laps/${lapId}/ideal?scope=${encodeURIComponent(s)}`);
+  let q = `?scope=${encodeURIComponent(s)}`;
+  if (includeCommunity === false) q += "&include_community=false";
+  return get(`/api/laps/${lapId}/ideal${q}`);
 }
 
 // -- Типизированные обёртки: AI-инженер -------------------------------------
@@ -372,6 +385,33 @@ async function authSync() {
  */
 async function logout() {
   return post("/api/auth/logout");
+}
+
+// -- Типизированные обёртки: Garage61 ----------------------------------------
+
+/**
+ * Состояние входа в Garage61: что рисовать (кнопка «Войти» / «Выйти»).
+ * @returns {Promise<Garage61StatusResponse>}
+ */
+async function getGarage61Status() {
+  return get("/api/garage61/status");
+}
+
+/**
+ * Старт OAuth-танца Garage61: возвращает URL, на который уходит браузер пилота.
+ * Callback Garage61 редиректнет обратно на /settings.
+ * @returns {Promise<Garage61AuthorizeResponse>}
+ */
+async function garage61Authorize() {
+  return get("/api/garage61/authorize");
+}
+
+/**
+ * Выход из Garage61: отзывает локальный токен, не трогая iRacing-учётку.
+ * @returns {Promise<OkResponse>}
+ */
+async function garage61Logout() {
+  return post("/api/garage61/logout");
 }
 
 // -- Типизированные обёртки: настройки --------------------------------------
@@ -553,6 +593,10 @@ window.api = {
   login,
   authSync,
   logout,
+  // Garage61
+  getGarage61Status,
+  garage61Authorize,
+  garage61Logout,
   // Настройки
   getSettings,
   validatePath,
