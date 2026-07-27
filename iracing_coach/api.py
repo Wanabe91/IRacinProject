@@ -16,7 +16,8 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -56,6 +57,35 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="iRacing Coach", docs_url="/api/docs", lifespan=_lifespan)
+
+# Сжатие всего, что отдаёт приложение: Vue (162 КБ -> ~58), шрифты woff2 почти
+# не жмутся (уже сжаты), а вот HTML и JSON — заметно. GZipMiddleware из Starlette
+# сам смотрит `Accept-Encoding` и размер (>minimum_size=500 байт), так что мелкие
+# ответы не трогает.
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+# -- кэш статики --------------------------------------------------------------
+#
+# `/static/*` (Vue, шрифты, будущие base.css/app.js) отдаётся как
+# `public, max-age=86400, must-revalidate`: сутки браузер берёт файл из диска,
+# затем ОБЯЗАТ переспросить — Starlette's StaticFiles сам отдаёт 304 на
+# If-None-Match/If-Modified-Since, так что переспрос копеечный. `immutable` не
+# ставим намеренно: у нас нет ни шага сборки, ни версионирования в URL, и
+# `immutable` означало бы, что правка base.css/app.js не видна пользователю
+# годами без Ctrl+F5. Сутки — компромисс между экономией трафика (Vue 162 КБ
+# не летит при каждом заходе на страницу) и скоростью подхвата правок статики.
+# HTML-страницы живут под `no-cache` (`_REVALIDATE`), так что навигационные
+# изменения видны мгновенно — это стережёт test_pages_are_revalidated_by_browser.
+_STATIC_CACHE = {"cache-control": "public, max-age=86400, must-revalidate"}
+
+
+@app.middleware("http")
+async def _cache_static(request: Request, call_next):
+    response: Response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers.update(_STATIC_CACHE)
+    return response
 
 
 # -- шлюз аутентификации ------------------------------------------------------

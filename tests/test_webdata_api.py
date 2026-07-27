@@ -99,6 +99,22 @@ def test_pages_are_revalidated_by_browser(client):
         assert client.get(path).headers["cache-control"] == "no-cache", path
 
 
+def test_static_assets_are_cached_but_not_immutable(client):
+    """Статика (Vue, шрифты, будущие base.css/app.js) кэшируется сутками.
+
+    `no-cache` сюда не годится: Vue весит 162 КБ, и его полёт на каждый заход
+    на страницу бессмысленен. `immutable, max-age=31536000` тоже не годится:
+    проект без шага сборки и без версионирования в URL, и `immutable` означало
+    бы, что правка `base.css`/`app.js` не доехала бы до пользователя годами.
+    Сутки + обязательный переспрос — компромисс, при котором переспрос копеечен
+    (304 на If-None-Match от StaticFiles), а правки статики подхватываются за
+    сутки без Ctrl+F5.
+    """
+    cc = client.get("/static/vendor/vue.global.prod.js").headers["cache-control"]
+    assert cc == "public, max-age=86400, must-revalidate"
+    assert "immutable" not in cc
+
+
 def test_profile_page_redirects_to_login_without_credentials(client):
     """Профиль — единственная страница за входом, и гейт стоит на сервере:
     ссылку в навигации можно обойти, набрав /profile руками."""
