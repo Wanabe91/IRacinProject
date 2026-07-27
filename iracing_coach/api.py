@@ -1238,11 +1238,8 @@ def settings_page_route() -> FileResponse:
     return _page()
 
 
-if (DIST_DIR / "assets").exists():
-    app.mount("/assets", StaticFiles(directory=DIST_DIR / "assets"), name="assets")
-
 if DIST_DIR.exists():
-    app.mount("/static", StaticFiles(directory=DIST_DIR), name="static")
+    app.mount("/", StaticFiles(directory=DIST_DIR, html=True), name="dist")
 
 
 
