@@ -29,6 +29,7 @@ uv run iracing-coach analyse               # пересчитать поворо
 uv run iracing-coach stats                 # сводка по базе
 uv run iracing-coach sync                   # синхронизировать онлайн-кэш iRacing (нужна учётка)
 uv run iracing-coach gen-types              # перегенерировать web/api-types.d.ts из pydantic Response-моделей
+uv run pyright web/app                      # проверка типов фронта (strict; pyright ставится через uv, без npm)
 uv run uvicorn iracing_coach.api:app --reload --port 8712   # HTTP API + дашборд (см. .claude/launch.json)
 ```
 
@@ -195,6 +196,19 @@ SSE-кадры (`EngineerEvent`, `LiveFrame`) описаны в нижнем б�
 вместо `T | undefined` — фронт с optional chaining обрабатывает их
 идентично, но при желании фиксится точечно. `TurnNoteRow.created_at` —
 `string`, не `datetime` (sqlite хранит дату через пробел, не ISO).
+
+**Проверка типов фронта в CI** — `uv run pyright web/app` (strict,
+конфиг в `pyrightconfig.json`). `pyright` ставится через
+`uv add --dev pyright` и тянет `nodeenv` — Node под капотом ставится
+сам, без отдельной `npm install`, поэтому инвариант `uv sync` как
+единственной установки не нарушается: пользователь не видит второго
+тулчейна, только `uv run pyright web/app` как еще одну проверку рядом с
+`uv run pytest`. `web/app/*.js` тайпятся через `// @ts-check` + JSDoc
+`@typedef {import('/static/api-types').X}`; `paths /static/*` в
+`tsconfig.json` резолвит импорты к `web/api-types.d.ts`. Команда не
+блокирует основной `pytest` — это отдельный шаг; снапшот `.d.ts`
+(`tests/test_codegen.py`) страхует контракт даже без pyright.
+
 
 ### Фронтенд: Vue без сборки ([web/](web/))
 

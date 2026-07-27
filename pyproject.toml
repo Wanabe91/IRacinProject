@@ -24,3 +24,8 @@ iracing-coach = "iracing_coach.cli:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "tests"]
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.411",
+]

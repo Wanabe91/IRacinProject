@@ -199,6 +199,7 @@ uv run iracing-coach stats                # сводка по накопленн
 uv run iracing-coach sync                 # синхронизировать онлайн-кэш iRacing (нужен вход OAuth2)
 uv run iracing-coach gen-types            # перегенерировать web/api-types.d.ts из pydantic Response-моделей
 uv run pytest                             # тесты
+uv run pyright web/app                    # проверка типов фронта (strict; pyright через uv, без npm)
 ```
 
 Реальных `.ibt` в репозитории нет (десятки МБ на файл) — тесты работают на
@@ -248,6 +249,14 @@ uv run pytest                             # тесты
 инвариант `uv sync` как единственной установки. SSE-кадры
 (`EngineerEvent`, `LiveFrame`) описаны в нижнем блоке `.d.ts` вручную —
 стримы отдают `dict` напрямую, pydantic их не знает.
+
+`web/app/*.js` тайпится через `// @ts-check` + JSDoc
+`@typedef {import('/static/api-types').X}`; `web/app/api.js` — единый
+типизированный api-слой (обёртки над `fetch` с типизированными
+возвратами). Проверка типов — `uv run pyright web/app` (strict;
+`pyright` ставится через `uv add --dev`, Node под капотом тянется
+сам через `nodeenv` — без отдельной `npm install`). Команда отдельная
+от `pytest`, не блокирует основной прогон.
 
 ## Правила коуча
 
