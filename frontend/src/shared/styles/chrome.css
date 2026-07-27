@@ -1,1 +1,127 @@
-/* Общая обвязка страниц — наполняется в Задаче 5. */
+/* Обвязка внутренних страниц: то, что в web/*.html было скопировано в четыре
+   <style> подряд. Здесь только правила, совпавшие во всех источниках
+   дословно; расходящиеся одноимённые классы (.card, .hint, .lbl, .row,
+   .stat) остались scoped на своих страницах — там за одним именем стоят
+   разные вещи. */
+
+.wrap {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 20px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .02));
+  border: 1px solid var(--edge, rgba(255, 255, 255, .09));
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.back {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 2px;
+  color: #9c9c9c;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.crumb {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 3px;
+  color: var(--muted, var(--ink-dim));
+  text-transform: uppercase;
+}
+
+.banner {
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: rgba(255, 45, 45, .08);
+  border: 1px solid rgba(255, 45, 45, .28);
+  color: #e8a0a0;
+  font-size: 13px;
+  max-width: 1100px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pill .led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.pill.ok {
+  background: rgba(143, 216, 154, .07);
+  border: 1px solid rgba(143, 216, 154, .22);
+  color: var(--good-soft, var(--ok-soft, #a9cfb0));
+}
+
+.pill.ok .led {
+  background: var(--good, var(--ok, #8fd89a));
+  box-shadow: 0 0 8px rgba(143, 216, 154, .6);
+}
+
+.pill.bad {
+  background: rgba(255, 45, 45, .06);
+  border: 1px solid rgba(255, 45, 45, .22);
+  color: #e8a0a0;
+}
+
+.pill.bad .led {
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(255, 45, 45, .5);
+}
+
+.pill.neutral {
+  background: rgba(255, 255, 255, .03);
+  border: 1px solid rgba(255, 255, 255, .1);
+  color: #9c9c9c;
+}
+
+.pill.neutral .led {
+  background: #7a7a7a;
+}
+
+.pill .rate {
+  color: #6f6f6f;
+  font-variant-numeric: tabular-nums;
+}
+
+.ok { color: var(--good); }
+.bad { color: var(--bad); }
+.accent { color: var(--accent); }
+.muted { color: var(--muted); }
+.neutral { color: #9c9c9c; }
+
+.empty {
+  padding: 40px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
