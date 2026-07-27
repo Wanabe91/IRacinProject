@@ -54,11 +54,17 @@ export const useAuthStore = defineStore('auth', () => {
     await checkStatus()
   }
 
+  async function isAuthenticated(): Promise<boolean> {
+    await checkStatus()
+    return status.value.authenticated
+  }
+
   return {
     status,
     loading,
     checkStatus,
     login,
     logout,
+    isAuthenticated,
   }
 })

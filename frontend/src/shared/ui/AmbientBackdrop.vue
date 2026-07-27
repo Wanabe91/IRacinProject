@@ -18,7 +18,7 @@
   <template v-if="variant === 'panel'">
     <div class="scene is-panel">
       <video class="bg-video" autoplay muted loop playsinline
-             src="/track_loop.webm" aria-hidden="true"></video>
+             :src="'/track_loop.webm'" aria-hidden="true"></video>
       <div class="bg-wash" aria-hidden="true"></div>
       <div class="sweeps" aria-hidden="true">
         <div class="sweep sweep-1"></div>
@@ -34,7 +34,7 @@
         <div class="backdrop-sheen"></div>
       </div>
       <video class="track-video" autoplay muted loop playsinline
-             src="/track_loop.webm" aria-hidden="true"></video>
+             :src="'/track_loop.webm'" aria-hidden="true"></video>
       <div class="sweeps" aria-hidden="true">
         <div class="sweep sweep-1"></div>
         <div class="sweep sweep-2"></div>
