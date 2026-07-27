@@ -471,7 +471,9 @@ export type EngineerEvent =
   `LapRow` описан в 1B; оркестратор сознательно не связал их, чтобы подэтапы
   были независимы. При желании заменяется одной правкой без смены JSON-формы.
 
-### Этап 2 — Генератор TypeScript-типов
+### Этап 2 — Генератор TypeScript-типов ✅
+
+**Статус:** выполнен в ветке `New-web-and_garage_api` (коммиты `2783efd`, `1fd2824`).
 
 **Цель:** `uv run iracing-coach gen-types` (re)генерирует
 `web/api-types.d.ts` из текущих моделей `api.app`.
@@ -495,6 +497,56 @@ export type EngineerEvent =
 - Файл `web/api-types.d.ts` закоммичен.
 - `tests/test_codegen.py` зелёный.
 - В `README.md` и `CLAUDE.md` добавлена заметка «как обновить типы».
+
+**Фактический результат (коммиты `2783efd`, `1fd2824`):**
+
+- **План был неточен про `pydantic2ts`** — такого пакета в PyPI нет.
+  Реальный пакет называется **`pydantic-to-typescript`** (импортируется как
+  `pydantic2ts`), автор `phillipdupuis/pydantic-to-typescript`, v2.0.0.
+  Но главное: под капотом он зовёт внешний CLI **`json2ts`** (npm-пакет
+  `json-schema-to-typescript`, Node.js) — что **прямое нарушение uv-only
+  инварианта** плана. План этот риск не предусмотрел, но в разделе
+  «Сложные случаи» описал самописный рендерер как fallback для проблемных
+  моделей. Оркестратор пошёл этим путём с самого начала.
+- **Самописный рендерер `iracing_coach/codegen.py`** (~180 строк, без Node):
+  - `_collect_models()` — 45 моделей из `api_models.__all__`, сортировка
+    по имени для стабильности снапшота;
+  - `_ts_type()` — рекурсивный рендер TS-типа из pydantic JSON Schema:
+    `$ref` → имя, `anyOf` → union, `type=string/integer/number/boolean`,
+    `array` → `T[]`, `object`+`additionalProperties` → `Record<string, V>`,
+    `null` → `null`;
+  - `_render_interface()` — `export interface` с полями в порядке
+    определения модели, опциональные (не в `required`) помечаются `?`;
+  - `_MANUAL_SSE` — ручной блок: `EngineerEvent`/`LiveFrame` discriminated
+    union, pydantic их не знает (стримы отдают `dict` через `_sse()`),
+    в OpenAPI их нет;
+  - `generate()` — точка входа для CLI и теста.
+- **CLI**: команда `gen-types` в `cli.py` (по образцу `cmd_sync`),
+  `--output` для нестандартного пути. Точка входа `iracing-coach` в
+  проекте не packaged (нет `build-system`), поэтому запуск через
+  `uv run python -m iracing_coach.cli gen-types` — это предсуществующее
+  состояние, не регрессия этого этапа. В `CLAUDE.md`/`README.md` команды
+  документированы через `uv run iracing-coach ...` (как и остальные).
+- **`web/api-types.d.ts`** — 45 interface-ов + 2 type-union
+  (`EngineerEvent`, `LiveFrame`), ~8 КБ, закоммичен.
+- **`tests/test_codegen.py`** (4 теста):
+  - `test_api_types_d_ts_is_in_sync_with_models` — gen в temp → diff с
+    закоммиченным `web/api-types.d.ts` байт-в-байт. Падает, если модели
+    правили, а `.d.ts` не перегенерировали;
+  - `test_api_types_d_ts_contains_manual_sse_block` — SSE-блок на месте;
+  - `test_api_types_d_ts_covers_all_models` — каждый interface из
+    `__all__` присутствует;
+  - `test_render_typescript_is_idempotent` — страж детерминизма рендерера.
+- **Документация**: `CLAUDE.md` — команда в `## Команды` + новая
+  архитектурная секция «Response-модели и TypeScript-типы» (между
+  HTTP-слоем и фронтендом) с обоснованием отказа от `pydantic-to-typescript`
+  и сознательными отклонениями. `README.md` — команда в `## Команды` +
+  секция «TypeScript-типы для фронта» (краткий пересказ для пользователя).
+- pytest: **409 passed, 8 skipped** (405 было + 4 новых).
+
+**Зависимости не добавлены:** `pydantic-to-typescript` был установлен
+локально для изучения API, потом удалён (`uv remove`). `pyproject.toml` и
+`uv.lock` чисты от Node-зависимостей.
 
 ### Этап 3 — Типизированный api-слой во фронте
 
