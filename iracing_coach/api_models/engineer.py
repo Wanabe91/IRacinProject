@@ -50,6 +50,7 @@ class ThreadMeta(BaseModel):
     session_id: int
     provider: str
     model: str
+    title: str = ""
     created_at: str
 
 
@@ -81,6 +82,7 @@ class ThreadRow(BaseModel):
     session_id: int
     provider: str
     model: str
+    title: str = ""
     created_at: str
     message_count: int
     started_at: str | None = None

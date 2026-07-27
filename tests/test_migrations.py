@@ -560,6 +560,12 @@ def test_old_database_reaches_garage61_tables(tmp_path):
 def make_v7_db(path):
     """База на версии 7: Garage61 таблицы есть, но ai_threads без title."""
     conn = db.connect(path)  # создаст на актуальной версии 8
+    conn.execute("INSERT INTO tracks (id, ir_name, display_name) VALUES (1, 'x', 'X')")
+    conn.execute("INSERT INTO cars (id, ir_path, screen_name) VALUES (1, 'c', 'C')")
+    conn.execute(
+        "INSERT INTO sessions (id, ibt_path, file_hash, track_id, car_id)"
+        " VALUES (1, 'x.ibt', 'hash-x', 1, 1)"
+    )
     conn.execute("PRAGMA user_version = 7")
     conn.execute(
         "CREATE TABLE ai_threads__v7 ("
