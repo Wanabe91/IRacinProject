@@ -305,6 +305,7 @@ export interface ThreadMeta {
   session_id: number;
   provider: string;
   model: string;
+  title?: string;
   created_at: string;
 }
 
@@ -313,6 +314,7 @@ export interface ThreadRow {
   session_id: number;
   provider: string;
   model: string;
+  title?: string;
   created_at: string;
   message_count: number;
   started_at?: string | null;
