@@ -28,6 +28,7 @@ uv run iracing-coach import [путь]         # импорт .ibt (файл и�
 uv run iracing-coach analyse               # пересчитать повороты/эталоны/подсказки без нового импорта
 uv run iracing-coach stats                 # сводка по базе
 uv run iracing-coach sync                   # синхронизировать онлайн-кэш iRacing (нужна учётка)
+uv run iracing-coach gen-types              # перегенерировать web/api-types.d.ts из pydantic Response-моделей
 uv run uvicorn iracing_coach.api:app --reload --port 8712   # HTTP API + дашборд (см. .claude/launch.json)
 ```
 
@@ -159,6 +160,41 @@ FastAPI отдаёт JSON под `/api/*` и статику дашборда и�
 `response.ok` — у ошибки FastAPI тело тоже JSON (`{"detail": …}`), и без
 проверки оно уезжает дальше как данные. 404 (законно нет эталона, нет чистых
 кругов) гасится через `optional()`, всё остальное показывается баннером.
+
+### Response-модели и TypeScript-типы ([api_models/](iracing_coach/api_models/), [codegen.py](iracing_coach/codegen.py))
+
+Каждая ручка `api.py` с dict/list[dict]-ответом несёт `response_model=` —
+OpenAPI на `/api/docs` показывает реальные ответы, а не «объект неизвестной
+формы». Модели живут в пакете `iracing_coach/api_models/` (6 подмодулей по
+группам ручек: метрики, сессии, повороты, инженер, настройки, auth/live),
+`__init__.py` реэкспортирует все 45 имён через `__all__`. Входные
+pydantic-модели (`ImportRequest`, `TurnEdit`, `LoginBody` и т.д.) остались
+в `api.py` — это Response-этап, не реорганизация входных схем.
+
+`uv run iracing-coach gen-types` перегенерирует `web/api-types.d.ts` из
+этих моделей — контракт, по которому фронт тайпается в редакторе (JSDoc
+`@typedef {import('/static/api-types').X}` + `// @ts-check`). Файл
+коммитится; снапшот-тест `tests/test_codegen.py` падает, если модели и
+`.d.ts` рассинхронизировались — после любой правки `api_models/` надо
+перегенерировать и закоммитить `.d.ts`.
+
+Генератор самописный, без `pydantic-to-typescript`/`json2ts` (npm): тот
+пакет под капотом зовёт Node, что ломает инвариант `uv sync` как
+единственной установки. Рендерер обходит `model_json_schema()` (чистый
+pydantic v2) и пишет `interface`-ы с сортировкой по имени модели —
+идемпотентно, порядок полей внутри interface = порядок определения модели.
+SSE-кадры (`EngineerEvent`, `LiveFrame`) описаны в нижнем блоке `.d.ts`
+вручную: стримы отдают `dict` напрямую через `_sse()`, pydantic их не
+знает, и в OpenAPI их нет.
+
+**Сознательное отклонение от строгого 1:1**: опциональные поля моделей
+(`ProviderView.error`, `ProfileResponse.career`, `reference_lap_id` без
+эталона и т.п.) после постановки `response_model=` сериализуются как
+`null` даже в ok-ветках, где раньше их не было. `exclude_none` не подходит
+глобально (убрал бы легитимные `None`). В TypeScript это даёт `T | null`
+вместо `T | undefined` — фронт с optional chaining обрабатывает их
+идентично, но при желании фиксится точечно. `TurnNoteRow.created_at` —
+`string`, не `datetime` (sqlite хранит дату через пробел, не ISO).
 
 ### Фронтенд: Vue без сборки ([web/](web/))
 
