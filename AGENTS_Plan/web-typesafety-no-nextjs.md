@@ -667,7 +667,9 @@ export type EngineerEvent =
   оставлена пользователю; статически все компоненты на месте (`tsconfig`
   с `paths`, `api.js` с `@typedef`, `api-types.d.ts` закоммичен).
 
-### Этап 4 — `pyright` в CI
+### Этап 4 — `pyright` в CI ✅
+
+**Статус:** выполнен в ветке `New-web-and_garage_api` (коммит `d62ef5e`). План Б не понадобился.
 
 **Цель:** проверка типов фронта на каждом коммите без npm/Node как видимой
 зависимости.
@@ -695,6 +697,36 @@ export type EngineerEvent =
 - `uv add --dev pyright` установлен, блокирует.lock обновлён.
 - `uv run pyright web/app` выходит с 0 на текущем коде.
 - В `CLAUDE.md` описано, как запускать и что значит ошибка pyright.
+
+**Фактический результат (коммит `d62ef5e`):**
+
+- **План Б не понадобился** — `pyright` завёлся на Windows без отдельной
+  `npm install`. `nodeenv` (1.10.0), который ставит Node под капотом,
+  тянется сам через `uv add --dev pyright` (1.1.411) — пользователь не
+  видит второго тулчейна, инвариант `uv sync` сохранён.
+- **`pyrightconfig.json`** (корень): ровно по шаблону плана —
+  `include web/app`, `exclude web/vendor` + `web/fonts`,
+  `typeCheckingMode: strict`, `typeshedPath: ./web`.
+- **`pyproject.toml`**: `pyright>=1.1.411` в группе `[dependency-groups]
+  dev` (стиль uv). `uv.lock` обновлён.
+- **`uv run pyright web/app` на текущем коде: 0 errors, 0 warnings, 0
+  informations.** `strict` понижать до `basic` не пришлось — JSDoc-типы в
+  `web/app/*.js` (поставленные на Этапе 3) оказались достаточно полны.
+- **Документация**: `CLAUDE.md` — команда в `## Команды` + расширение
+  секции «Response-модели и TypeScript-типы» абзацем про pyright (как
+  ставится через `nodeenv`, что проверяет, почему отдельный шаг от
+  `pytest`, и подстраховка снапшотом `.d.ts`). `README.md` — команда в
+  `## Команды` + расширение секции «TypeScript-типы для фронта»
+  абзацем про `web/app/*.js` + `// @ts-check` + pyright.
+- pytest: **409 passed, 8 skipped** (без регрессий от добавления
+  dev-зависимости).
+- pyright: **0 errors, 0 warnings** в strict-режиме.
+
+**Все четыре этапа плана выполнены.** Типизация FastAPI↔Vue работает
+end-to-end: pydantic Response-модели → `web/api-types.d.ts` (самописный
+рендерер, без Node) → `// @ts-check` + `@typedef import` в `web/app/*.js`
+→ `pyright` в CI через `uv`. Снапшот-тест `tests/test_codegen.py` страхует
+контракт даже без pyright.
 
 **План Б (если pyright не заводится на Windows без Node):**
 - Оставить генерацию `.d.ts` и `// @ts-check` для редактора (Этапы 2-3
