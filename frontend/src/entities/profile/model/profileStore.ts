@@ -14,6 +14,10 @@ export interface FavoriteItem {
   subtitle?: string
   stat_label?: string
   stat_value?: string
+  laps?: number
+  races?: number
+  stint_pct?: number
+  [key: string]: unknown
 }
 
 export interface SkillItem {
