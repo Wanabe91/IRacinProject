@@ -920,7 +920,7 @@ def live_stream() -> StreamingResponse:
 @app.get("/live")
 def live_page() -> FileResponse:
     """Страница живой телеметрии. Открывается без учётки — realtime account-free."""
-    return _page("live.html")
+    return _page()
 
 
 # -- настройки ---------------------------------------------------------------
@@ -1096,7 +1096,7 @@ def validate_path(path: str) -> dict:
 @app.get("/settings")
 def settings_page() -> FileResponse:
     """Страница настроек: провайдер, пути, предпочтения. Открывается без учётки."""
-    return _page("settings.html")
+    return _page()
 
 
 # -- профиль пилота ----------------------------------------------------------
@@ -1130,11 +1130,17 @@ _REVALIDATE = {"Cache-Control": "no-cache"}
 DIST_DIR = WEB_DIR / "dist"
 
 
-def _page(name: str = "index.html") -> FileResponse:
-    """Отдать собранное SPA приложение (`dist/index.html`)."""
-    if (DIST_DIR / "index.html").exists():
-        return FileResponse(DIST_DIR / "index.html", headers=_REVALIDATE)
-    return FileResponse(WEB_DIR / name, headers=_REVALIDATE)
+def _page() -> FileResponse:
+    """Отдать собранное SPA. Без сборки — 503 с тем, что делать.
+
+    Раньше здесь был фолбэк на `web/<name>.html`. Он ушёл вместе со
+    страницами: фолбэк на файл, которого нет, отдавал 500 без текста, и
+    забытый `npm run build` читался как поломка бэкенда.
+    """
+    index = DIST_DIR / "index.html"
+    if not index.exists():
+        raise HTTPException(503, "фронтенд не собран: cd frontend && npm run build")
+    return FileResponse(index, headers=_REVALIDATE)
 
 
 @app.get("/profile")
@@ -1143,9 +1149,10 @@ def profile_page() -> Response:
     if not webdata_auth.has_credentials():
         return RedirectResponse("/?next=/profile", status_code=307,
                                 headers=_NO_STORE)
-    if (DIST_DIR / "index.html").exists():
-        return FileResponse(DIST_DIR / "index.html", headers=_NO_STORE)
-    return FileResponse(WEB_DIR / "profile.html", headers=_NO_STORE)
+    index = DIST_DIR / "index.html"
+    if not index.exists():
+        raise HTTPException(503, "фронтенд не собран: cd frontend && npm run build")
+    return FileResponse(index, headers=_NO_STORE)
 
 
 # -- аутентификация онлайн-слоя ----------------------------------------------
@@ -1208,27 +1215,27 @@ def auth_status() -> dict:
 
 @app.get("/")
 def login_page() -> FileResponse:
-    return _page("index.html")
+    return _page()
 
 
 @app.get("/main")
 def main_page() -> FileResponse:
-    return _page("index.html")
+    return _page()
 
 
 @app.get("/analysis")
 def analysis() -> FileResponse:
-    return _page("index.html")
+    return _page()
 
 
 @app.get("/live")
 def live_page_route() -> FileResponse:
-    return _page("index.html")
+    return _page()
 
 
 @app.get("/settings")
 def settings_page_route() -> FileResponse:
-    return _page("index.html")
+    return _page()
 
 
 if (DIST_DIR / "assets").exists():

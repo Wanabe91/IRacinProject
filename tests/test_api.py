@@ -7,10 +7,25 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import pytest
 
 from iracing_coach import api, db, ingest
 from conftest import build_ibt, synth_session
+
+
+def test_missing_build_says_what_to_do(monkeypatch, client):
+    """Страница без собранного фронтенда объясняет, что делать.
+
+    Без сборки `web/dist/index.html` нет, и раньше FileResponse падал
+    внутренней 500 без текста: выглядело как поломка API, а не как забытый
+    `npm run build`.
+    """
+    monkeypatch.setattr(api, "DIST_DIR", Path("/nonexistent"))
+    response = client.get("/main")
+    assert response.status_code == 503
+    assert "npm run build" in response.text
+
 
 
 @pytest.fixture

@@ -13,8 +13,16 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
+from iracing_coach import api
 from iracing_coach.ai import config as ai_config
+
+
+@pytest.fixture
+def client():
+    return TestClient(api.app)
+
 
 _TYPE_CODES = {
     np.dtype("bool"): 1,

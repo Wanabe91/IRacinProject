@@ -7,7 +7,7 @@
 
 ![Подсказки коуча и потери по поворотам](docs/screenshots/suggestions.png)
 
-> Версия 0.4. Ядро анализа, HTTP API и дашборд работают на реальной телеметрии.
+> Версия 0.4. Ядро анализа, HTTP API и Vite+Vue3 дашборд работают на реальной телеметрии.
 > Есть **инженер по сетапу** на языковой модели: разбирает поведение машины, а не
 > пилотаж. Добавилась **живая телеметрия** — топливный стратег и радио-инженер
 > прямо по ходу заезда. Схема базы версионирована и мигрируется сама.
@@ -166,10 +166,11 @@ OAuth2: на странице входа вводятся email, пароль и
 
 ## Быстрый старт
 
-Нужен Python ≥ 3.14 и менеджер пакетов [`uv`](https://docs.astral.sh/uv/).
+Нужен Python ≥ 3.14, Node.js (Vite) и менеджер пакетов [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
+cd frontend && npm install && npm run build && cd ..
 ```
 
 Положи `.ibt` в `Documents/iRacing/telemetry` (iRacing пишет туда сам, если
@@ -188,6 +189,11 @@ uv run uvicorn iracing_coach.api:app --reload --port 8712
 
 Дашборд откроется на <http://localhost:8712>, разбор кругов — на `/analysis`.
 
+Для разработки фронтенда с горячей перезагрузкой:
+```bash
+cd frontend && npm run dev
+```
+
 ## Команды
 
 ```bash
@@ -197,7 +203,9 @@ uv run iracing-coach reparse              # перечитать сетап и �
 uv run iracing-coach engineer <id>        # разбор сессии инженером по сетапу (нужны настройки провайдера)
 uv run iracing-coach stats                # сводка по накопленной базе
 uv run iracing-coach sync                 # синхронизировать онлайн-кэш iRacing (нужен вход OAuth2)
-uv run pytest                             # тесты
+uv run pytest                             # Python тесты
+cd frontend && npm test                   # Vitest тесты фронтенда
+cd frontend && npm run build              # сборка фронтенда в web/dist
 ```
 
 Реальных `.ibt` в репозитории нет (десятки МБ на файл) — тесты работают на
@@ -282,7 +290,6 @@ uvicorn при старте:
 ## Технологии
 
 Python, NumPy/SciPy для анализа, SQLite + Parquet для хранения, FastAPI для API,
-Vue 3 без шага сборки для дашборда — библиотека и шрифты лежат в репозитории,
-страницы не делают ни одного внешнего запроса. Инженер — SDK Anthropic и
+Vite + Vue 3 SFC + TypeScript + Pinia + vue-router для дашборда. Инженер — SDK Anthropic и
 OpenAI-совместимых провайдеров (ленивый импорт, нужны только при запуске), ключ
 в OS credential store через `keyring`.
