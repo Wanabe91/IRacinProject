@@ -608,7 +608,7 @@ CREATE TABLE IF NOT EXISTS community_setups (
 
 
 def _add_thread_title(conn: sqlite3.Connection) -> None:
-    """v7 -> v8: название треда инженера (`ai_threads.title`).
+    """v6 -> v7: название треда инженера (`ai_threads.title`).
 
     Как идентичность пилота в v4: колонка с дефолтом, ограничения таблицы не
     меняются — перестройка не нужна, треды и их сообщения остаются на месте.
@@ -620,7 +620,7 @@ def _add_thread_title(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE ai_threads ADD COLUMN title TEXT NOT NULL DEFAULT ''")
 
 def _add_garage61_tables(conn: sqlite3.Connection) -> None:
-    """v6 -> v7: таблицы Garage61 (community_laps, профиль, сетапы) и колонки refs.
+    """v7 -> v8: таблицы Garage61 (community_laps, профиль, сетапы) и колонки refs.
 
     Новые таблицы создаются штатно (`CREATE TABLE IF NOT EXISTS`), данные не
     трогаются. Колонки на `refs` — nullable (нет дефолта и NOT NULL намеренно):
@@ -642,8 +642,8 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (4, "идентичность пилота на sessions", _add_driver_identity),
     (5, "онлайн-слой: каталоги, профиль, колонки-связки", _add_webdata_tables),
     (6, "лог подсказок realtime-стратега: live_advice", _add_live_advice),
-    (7, "Garage61: community_laps/garage61_profile/community_setups + refs.lap_time/duration_s", _add_garage61_tables),
-    (8, "название треда инженера: ai_threads.title", _add_thread_title),
+    (7, "название треда инженера: ai_threads.title", _add_thread_title),
+    (8, "Garage61: community_laps/garage61_profile/community_setups + refs.lap_time/duration_s", _add_garage61_tables),
 )
 """Шаги «до какой версии» -> «что сделать», по возрастанию версии.
 
@@ -736,6 +736,11 @@ def check_version(conn: sqlite3.Connection) -> None:
     """
     version = schema_version(conn)
     if version == SCHEMA_VERSION:
+        # Защитная проверка: если версия 8 уже проставлена, но колонки refs.lap_time нет,
+        # досоздаём таблицы Garage61 и колонки refs.
+        refs = _columns(conn, "refs")
+        if "lap_time" not in refs or "duration_s" not in refs:
+            _add_garage61_tables(conn)
         return
     if version == 0 and not _has_tables(conn):
         raise SchemaVersionError("база ещё не создана — запусти `iracing-coach import`")
