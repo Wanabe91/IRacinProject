@@ -31,6 +31,10 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
   const lastLap = ref<number | null>(null)
   const lapTimes = ref<number[]>([])
   const paceDelta = ref<number | null>(null)
+  const deltaS = ref<number | null>(null)
+  const predictedLap = ref<number | null>(null)
+  const refLap = ref<number | null>(null)
+  const deltaState = ref<string>('no_ref')
 
   const speed = ref(0)
   const gear = ref(0)
@@ -47,6 +51,18 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
   let fpsTimer: ReturnType<typeof setInterval> | null = null
   let activeStream = false
 
+  function signed(v: number | null | undefined, d: number): string {
+    if (v === null || v === undefined) return '—'
+    const s = Number(v).toFixed(d)
+    return v > 0 ? `+${s}` : s.replace('-', '−')
+  }
+
+  function lapTime(v: number | null | undefined): string {
+    if (v === null || v === undefined || v <= 0) return '—'
+    const m = Math.floor(v / 60)
+    return m ? `${m}:${(v - m * 60).toFixed(3).padStart(6, '0')}` : v.toFixed(3)
+  }
+
   const sparkline = computed(() => {
     const xs = lapTimes.value
     if (xs.length < 2) return []
@@ -61,6 +77,45 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
   })
 
   const adviceHistory = computed(() => advice.value.slice(1))
+
+  const deltaLive = computed(() => deltaState.value === 'ok' && deltaS.value !== null && streaming.value)
+
+  const deltaValue = computed(() => (deltaLive.value ? signed(deltaS.value, 2) : '—'))
+
+  const deltaClass = computed(() => {
+    if (!deltaLive.value) return 'dim'
+    return deltaS.value !== null && deltaS.value <= 0 ? 'ok' : 'bad'
+  })
+
+  const deltaFill = computed(() => {
+    if (!deltaLive.value || deltaS.value === null) return { left: '50%', width: '0%' }
+    const clamped = Math.max(-1, Math.min(1, deltaS.value))
+    const half = Math.abs(clamped) * 50
+    return clamped <= 0
+      ? { left: `${50 - half}%`, width: `${half}%` }
+      : { left: '50%', width: `${half}%` }
+  })
+
+  const deltaNote = computed(() => {
+    if (!streaming.value) return 'ждём поток'
+    if (deltaState.value === 'no_ref') {
+      return 'нет эталона: возможно, нужен импорт заезда на этой трассе и машине — точная причина в логе сервера'
+    }
+    const refPart = refLap.value !== null ? `эталон ${lapTime(refLap.value)}` : ''
+    if (deltaState.value === 'warmup') return ['ждём линию старт-финиша', refPart].filter(Boolean).join(' · ')
+    if (deltaState.value === 'pit') return ['пит-круг', refPart].filter(Boolean).join(' · ')
+    const parts: string[] = []
+    if (predictedLap.value !== null) parts.push(`выйдет ${lapTime(predictedLap.value)}`)
+    if (refPart) parts.push(refPart)
+    return parts.join(' · ')
+  })
+
+  const paceHeroClass = computed(() => {
+    if (paceDelta.value === null) return 'dim'
+    return paceDelta.value <= 0 ? 'ok' : 'warn'
+  })
+
+  const paceHeroValue = computed(() => signed(paceDelta.value, 2))
 
   function applyFrame(f: any) {
     if (f.type === 'telemetry') {
@@ -83,6 +138,10 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
         sawPitRoad = false
       }
       paceDelta.value = f.pace_delta ?? null
+      deltaS.value = f.delta_s ?? null
+      predictedLap.value = f.predicted_lap_s ?? null
+      refLap.value = f.ref_lap_s ?? null
+      deltaState.value = f.delta_state ?? 'no_ref'
 
       speed.value = f.speed ?? 0
       gear.value = f.gear ?? 0
@@ -176,6 +235,17 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
     lastLap,
     lapTimes,
     paceDelta,
+    deltaS,
+    predictedLap,
+    refLap,
+    deltaState,
+    deltaLive,
+    deltaValue,
+    deltaClass,
+    deltaFill,
+    deltaNote,
+    paceHeroClass,
+    paceHeroValue,
     speed,
     gear,
     rpm,
@@ -185,6 +255,8 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
     advice,
     sparkline,
     adviceHistory,
+    signed,
+    lapTime,
     startStream,
     stopStream,
   }

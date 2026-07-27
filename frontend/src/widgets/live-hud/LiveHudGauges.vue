@@ -24,10 +24,11 @@
     </div>
 
     <!-- СЛОТ LIVE-ДЕЛЬТЫ -->
-    <div class="delta-slot">
+    <div class="delta-slot" :class="{ reading: liveStore.deltaLive }">
       <span class="lbl">Δ к лучшему кругу</span>
-      <span class="bar"></span>
-      <span class="soon">появится отдельным этапом</span>
+      <span class="val" :class="liveStore.deltaClass">{{ liveStore.deltaValue }}</span>
+      <span class="bar"><i class="fill" :class="liveStore.deltaClass" :style="liveStore.deltaFill"></i></span>
+      <span class="soon">{{ liveStore.deltaNote }}</span>
     </div>
 
     <div class="cols">
@@ -49,7 +50,7 @@
 
         <div>
           <div class="k">Темп — последний круг к лучшему</div>
-          <div class="hero" :class="paceHeroClass">{{ paceHeroValue }}</div>
+          <div class="hero" :class="liveStore.paceHeroClass">{{ liveStore.paceHeroValue }}</div>
 
           <div class="trend">
             <template v-if="lapBars.length">
@@ -183,9 +184,6 @@ const pitText = computed(() => {
   return 'Хватает до финиша'
 })
 
-const paceHeroClass = computed(() => 'ok')
-const paceHeroValue = computed(() => '—')
-
 const lapBars = computed(() => {
   if (!liveStore.sparkline || !liveStore.sparkline.length) return []
   return liveStore.sparkline
@@ -259,6 +257,11 @@ function eventLabel(e: string): string {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0.008));
 }
 
+.delta-slot.reading {
+  border-style: solid;
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
 .delta-slot .lbl {
   font-family: var(--display);
   font-weight: 600;
@@ -266,6 +269,28 @@ function eventLabel(e: string): string {
   letter-spacing: 3px;
   color: #8a8a8a;
   text-transform: uppercase;
+}
+
+.delta-slot .val {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 34px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  min-width: 116px;
+  text-align: right;
+}
+
+.delta-slot .val.ok {
+  color: var(--good);
+}
+
+.delta-slot .val.bad {
+  color: var(--accent);
+}
+
+.delta-slot .val.dim {
+  color: #5a5a5a;
 }
 
 .delta-slot .bar {
@@ -285,6 +310,22 @@ function eventLabel(e: string): string {
   width: 1px;
   height: 18px;
   background: rgba(255, 255, 255, 0.2);
+}
+
+.delta-slot .fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 6px;
+  transition: left 0.1s linear, width 0.1s linear;
+}
+
+.delta-slot .fill.ok {
+  background: var(--good);
+}
+
+.delta-slot .fill.bad {
+  background: var(--accent);
 }
 
 .delta-slot .soon {
