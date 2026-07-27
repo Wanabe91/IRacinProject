@@ -351,7 +351,9 @@ export type EngineerEvent =
 - Ручная проверка сервером/страницами оставлена пользователю — статически все
   компоненты на месте (middleware в `api.py`, JS в `/static/app/`, preload).
 
-### Этап 1 — Pydantic Response-модели в `api.py`
+### Этап 1 — Pydantic Response-модели в `api.py` ✅
+
+**Статус:** выполнен в ветке `New-web-and_garage_api` (коммиты `6a4d923`, `36baadf`).
 
 **Цель:** каждая ручка возвращает честную pydantic-модель; OpenAPI на
 `/api/docs` показывает реальные ответы.
@@ -407,6 +409,67 @@ export type EngineerEvent =
 - `uv run pytest` зелёный.
 - Добавлен `tests/test_api_models.py` — тесты, что новая модель валидирует
   снимок старого dict-ответа.
+
+**Фактический результат (коммиты `6a4d923`, `36baadf`):**
+
+- **Архитектурное решение оркестратора:** модели вынесены в **пакет**
+  `iracing_coach/api_models/` (6 подмодулей + `__init__.py`), а не в один
+  файл. Причина: подэтапы 1A–1F реализовались **параллельно** шестью
+  суб-агентами — пакет дал каждому свой файл без конфликтов.
+- **45 моделей** суммарно:
+  - `metrics.py` — 8 (`LapDetailResponse`, `LapTraceResponse`, `CompareResponse`,
+    `IdealLapResponse` + `Finding`, `TrackMap`, `TurnDelta`, `IdealSegment`).
+    `Reference` не создана сознательно: ни одна из 4 ручек не вкладывает
+    эталон отдельным объектом, а заворачивание меняло бы JSON-форму.
+  - `sessions.py` — 5 Row-моделей (`SessionRow`, `LapRow`, `CatalogCarRow`,
+    `CatalogTrackRow`, `TurnRow`).
+  - `turns.py` — 3 (`TurnResponse`, `TurnNoteRow`, `DeletedResponse`).
+  - `engineer.py` — 7 (`AiStatusResponse`, `SetupResponse`,
+    `ThreadDetailResponse`, `ThreadRow` + `SetupItem`, `ThreadMeta`,
+    `ThreadMessage`).
+  - `settings.py` — 15 (`SettingsResponse`, `ProviderSaveResponse`,
+    `ProviderKeyDeleteResponse`, `ProviderTestResponse`,
+    `AppSettingsSaveResponse`, `PathValidationResponse`, `ProfileResponse`,
+    `ProviderView`, `AppSettingsView` + 6 вложенных profile-моделей).
+  - `auth.py` — 7 (`ImportResponse`, `LiveStatusResponse`,
+    `AuthLoginResponse`, `SyncResponse`, `OkResponse`, `AuthStatusResponse`,
+    `AnalyseStats`).
+- **31 ручка** снабжена `response_model=` (27 литеральных путей + 4
+  спец-случая: PATCH `/turns/{turn_no}`, GET/POST/DELETE `_NOTES`,
+  POST `/api/auth/sync` с `dependencies=[Depends(require_auth)]`).
+- **Не тронуты** (по плану): page-ручки (`/`, `/main`, `/analysis`,
+  `/settings`, `/profile`, `/live` — `FileResponse`/`RedirectResponse`) и
+  SSE-стримы (`engineer_session`, `thread_message`, `live_stream` — отдельный
+  случай для Этапа 2, описываются вручную в `codegen.py`).
+- **8 входных pydantic-моделей** (`ImportRequest`, `TurnEdit`, `TurnNote`,
+  `EngineerAsk`, `ProviderSettings`, `ProviderTestBody`, `AppSettingsBody`,
+  `LoginBody`) остались в `api.py` — это Response-этап, не реорганизация
+  входных схем; OpenAPI их всё равно видит.
+- pytest: **405 passed, 8 skipped** (43 c). Из них 82 — новые
+  `tests/test_api_models_{metrics,sessions,turns,engineer,settings,auth}.py`.
+- `app.openapi()` теперь несёт 55 схем (45 Response + 8 input +
+  `HTTPValidationError`/`ValidationError`); `/api/docs` показывает реальные
+  ответы вместо «объекта неизвестной формы».
+
+**Сознательные отклонения от строгого 1:1 (задокументированы для Этапа 2):**
+
+- **Опциональные поля моделей** (`ProviderView.error`, `ProfileResponse.career`,
+  `AiStatusResponse.error`, `ThreadRow.started_at`/`session_type`,
+  `SetupItem.value` и т.п.) теперь сериализуются как `null` в ok-ветках
+  ответов, хотя раньше их там не было. Тесты прошли (функционально фронт с
+  optional chaining идентично обрабатывает `null` и `undefined`), но строго
+  1:1 нарушен. `response_model_exclude_none=True` не подходит как глобальное
+  решение: оно убрало бы и легитимные `None` (`reference_lap_id`, когда
+  эталона нет — поле должно остаться `null`, не исчезнуть). На уровне
+  TypeScript-типов (Этап 2) это даст `T | null` вместо `T | undefined` —
+  мелкая разница, фиксится точечно при необходимости.
+- **`TurnNoteRow.created_at` — `str`, не `datetime`.** SQLite хранит дату
+  текстом `'YYYY-MM-DD HH:MM:SS'` (через пробел), и pydantic-`datetime`
+  пересериализовал бы в ISO с `'T'` — нарушение 1:1. В `.d.ts` это будет
+  `string`, не `string (date-time)`.
+- **`LapDetailResponse.lap` — `dict[str, Any]`**, а не типизированный `LapRow`.
+  `LapRow` описан в 1B; оркестратор сознательно не связал их, чтобы подэтапы
+  были независимы. При желании заменяется одной правкой без смены JSON-формы.
 
 ### Этап 2 — Генератор TypeScript-типов
 
