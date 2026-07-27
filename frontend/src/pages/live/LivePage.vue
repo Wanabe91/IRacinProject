@@ -1,12 +1,10 @@
 <template>
-  <div class="live-page">
-    <HeaderNav />
+  <div class="wrap">
+    <TopBar crumb="Live" to="/main" />
 
-    <div class="wrap">
-      <div v-if="liveStore.error" class="banner">
-        {{ liveStore.error }}
-      </div>
+    <div class="banner" v-if="liveStore.error">{{ liveStore.error }}</div>
 
+    <div class="live">
       <LiveHudGauges />
     </div>
   </div>
@@ -14,7 +12,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
-import HeaderNav from '@/widgets/header-nav/HeaderNav.vue'
+import TopBar from '@/shared/ui/TopBar.vue'
 import LiveHudGauges from '@/widgets/live-hud/LiveHudGauges.vue'
 import { useLiveTelemetryStore } from '@/entities/telemetry/model/liveTelemetryStore'
 
@@ -30,26 +28,12 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.live-page {
-  min-height: 100vh;
-  background: var(--bg);
-}
-
-.wrap {
+.live {
   max-width: 1100px;
+  width: 100%;
   margin: 0 auto;
-  padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.banner {
-  padding: 11px 14px;
-  border-radius: 9px;
-  background: rgba(255, 45, 45, 0.08);
-  border: 1px solid rgba(255, 45, 45, 0.28);
-  color: #e8a0a0;
-  font-size: 13px;
+  gap: 14px;
 }
 </style>
