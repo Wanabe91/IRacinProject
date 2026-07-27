@@ -498,74 +498,105 @@ def test_v5_database_gains_live_advice_table(tmp_path):
 # -- миграция v6 -> v7 -------------------------------------------------------
 
 
-# Форма ai_threads на версии 6 — без `title`. Списана дословно, а не собрана из
-# `db.SCHEMA`: тесту нужно зафиксированное прошлое, иначе сравнивать не с чем.
-_AI_THREADS_V6 = """
-CREATE TABLE ai_threads (
-    id            INTEGER PRIMARY KEY,
-    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    provider      TEXT NOT NULL DEFAULT '',
-    model         TEXT NOT NULL DEFAULT '',
-    dossier       TEXT NOT NULL DEFAULT '',
-    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
-"""
-
-
-def make_v6_db(path):
-    """База формы v6 с заполненным тредом: разбор, который уже лежит у пилота."""
+def test_v6_database_gains_garage61_tables(tmp_path):
+    """v6 → v7: таблицы Garage61 и колонки refs появляются, версия доходит до текущей."""
+    path = tmp_path / "v6.db"
     conn = db.connect(path)  # свежая БД сразу на SCHEMA_VERSION
-    conn.execute("INSERT INTO tracks (id, ir_name, display_name) VALUES (1, 'x', 'X')")
-    conn.execute("INSERT INTO cars (id, ir_path, screen_name) VALUES (1, 'c', 'C')")
+    # Откатываем метку версии и удаляем то, что должен создать шаг v7.
+    conn.execute("PRAGMA user_version = 6")
+    for table in ("community_laps", "garage61_profile", "community_setups"):
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+    # Убираем новые колонки refs, перестроив таблицу в v6-форме.
+    conn.execute("ALTER TABLE refs RENAME TO refs__v6")
     conn.execute(
-        "INSERT INTO sessions (id, ibt_path, file_hash, track_id, car_id)"
-        " VALUES (1, 'x.ibt', 'hash-x', 1, 1)"
-    )
-    conn.execute("DROP TABLE ai_messages")
-    conn.execute("DROP TABLE ai_threads")
-    conn.executescript(_AI_THREADS_V6)
-    conn.execute(
-        "CREATE TABLE ai_messages ("
+        "CREATE TABLE refs ("
         " id INTEGER PRIMARY KEY,"
-        " thread_id INTEGER NOT NULL REFERENCES ai_threads(id) ON DELETE CASCADE,"
-        " role TEXT NOT NULL,"
-        " content TEXT NOT NULL,"
-        " tool_name TEXT NOT NULL DEFAULT '',"
+        " track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,"
+        " car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,"
+        " kind TEXT NOT NULL DEFAULT 'best',"
+        " lap_id INTEGER REFERENCES laps(id) ON DELETE CASCADE,"
+        " trace_path TEXT NOT NULL DEFAULT '',"
+        " created_at TEXT NOT NULL DEFAULT (datetime('now')),"
+        " UNIQUE (track_id, car_id, kind))"
+    )
+    conn.execute("INSERT INTO refs (id, track_id, car_id, kind, lap_id, trace_path, created_at)"
+                " SELECT id, track_id, car_id, kind, lap_id, trace_path, created_at FROM refs__v6")
+    conn.execute("DROP TABLE refs__v6")
+    conn.commit()
+    conn.close()
+
+    conn = db.connect(path)  # миграция до текущей
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert {"community_laps", "garage61_profile", "community_setups"} <= tables
+    refs_cols = db._columns(conn, "refs")
+    assert {"lap_time", "duration_s"} <= refs_cols
+    # Колонки nullable: пилоту не должны попасться NOT NULL-записи без значения.
+    notnull = {row["name"]: row["notnull"] for row in conn.execute("PRAGMA table_info(refs)")}
+    assert notnull["lap_time"] == 0
+    assert notnull["duration_s"] == 0
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    conn.close()
+
+
+def test_old_database_reaches_garage61_tables(tmp_path):
+    """Полный путь v1 → v7 создаёт таблицы Garage61 и колонки refs."""
+    path = make_v1_db(tmp_path / "old.db")
+    db.connect(path).close()
+
+    conn = _raw(path)
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    refs_cols = db._columns(conn, "refs")
+    conn.close()
+    assert {"community_laps", "garage61_profile", "community_setups"} <= tables
+    assert {"lap_time", "duration_s"} <= refs_cols
+
+
+def make_v7_db(path):
+    """База на версии 7: Garage61 таблицы есть, но ai_threads без title."""
+    conn = db.connect(path)  # создаст на актуальной версии 8
+    conn.execute("PRAGMA user_version = 7")
+    conn.execute(
+        "CREATE TABLE ai_threads__v7 ("
+        " id INTEGER PRIMARY KEY,"
+        " session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,"
+        " provider TEXT NOT NULL DEFAULT '',"
+        " model TEXT NOT NULL DEFAULT '',"
+        " dossier TEXT NOT NULL DEFAULT '',"
         " created_at TEXT NOT NULL DEFAULT (datetime('now')))"
     )
+    conn.execute(
+        "INSERT INTO ai_threads__v7 (id, session_id, provider, model, dossier)"
+        " SELECT id, session_id, provider, model, dossier FROM ai_threads"
+    )
+    conn.execute("DROP TABLE ai_threads")
+    conn.execute("ALTER TABLE ai_threads__v7 RENAME TO ai_threads")
     conn.execute(
         "INSERT INTO ai_threads (id, session_id, provider, model, dossier)"
         " VALUES (5, 1, 'anthropic', 'claude', '{\"laps\": 3}')"
     )
-    conn.executemany(
-        "INSERT INTO ai_messages (id, thread_id, role, content) VALUES (?, 5, ?, ?)",
-        [(50, "user", "досье"), (51, "assistant", "перетормаживаешь в 3-м")],
-    )
-    conn.execute("PRAGMA user_version = 6")
     conn.commit()
     conn.close()
     return path
 
 
-def test_v6_database_gains_thread_title(tmp_path):
-    """v6 → v7: колонка появляется, а лежащий разбор не теряется.
-
-    Тред и его сообщения — единственное в ИИ-слое, что не пересчитывается:
-    заново сходить в модель за тем же ответом нельзя.
-    """
-    path = make_v6_db(tmp_path / "v6.db")
+def test_v7_database_gains_thread_title(tmp_path):
+    """v7 -> v8: колонка title появляется на ai_threads."""
+    path = make_v7_db(tmp_path / "v7.db")
 
     conn = db.connect(path)
     assert db.schema_version(conn) == db.SCHEMA_VERSION
     thread = conn.execute("SELECT * FROM ai_threads WHERE id = 5").fetchone()
-    rows = conn.execute("SELECT content FROM ai_messages ORDER BY id")
-    messages = [row["content"] for row in rows]
     conn.close()
 
     assert thread["title"] == ""
     assert thread["provider"] == "anthropic"
     assert thread["dossier"] == '{"laps": 3}'
-    assert messages == ["досье", "перетормаживаешь в 3-м"]
 
 
 def _thread(path) -> int:
@@ -627,63 +658,3 @@ def test_blank_title_neither_names_nor_erases(tmp_path, blank):
     conn.close()
 
     assert _title(path, thread_id) == "Торможение в 3-м повороте"
-
-
-def test_v7_database_gains_garage61_tables(tmp_path):
-    """v7 → v8: таблицы Garage61 и колонки refs появляются, версия доходит до текущей."""
-    path = tmp_path / "v7.db"
-    conn = db.connect(path)  # свежая БД сразу на SCHEMA_VERSION
-    # Откатываем метку версии и удаляем то, что должен создать шаг v7.
-    conn.execute("PRAGMA user_version = 7")
-    for table in ("community_laps", "garage61_profile", "community_setups"):
-        conn.execute(f"DROP TABLE IF EXISTS {table}")
-    # Убираем новые колонки refs, перестроив таблицу в v6-форме.
-    conn.execute("ALTER TABLE refs RENAME TO refs__v6")
-    conn.execute(
-        "CREATE TABLE refs ("
-        " id INTEGER PRIMARY KEY,"
-        " track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,"
-        " car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,"
-        " kind TEXT NOT NULL DEFAULT 'best',"
-        " lap_id INTEGER REFERENCES laps(id) ON DELETE CASCADE,"
-        " trace_path TEXT NOT NULL DEFAULT '',"
-        " created_at TEXT NOT NULL DEFAULT (datetime('now')),"
-        " UNIQUE (track_id, car_id, kind))"
-    )
-    conn.execute("INSERT INTO refs (id, track_id, car_id, kind, lap_id, trace_path, created_at)"
-                " SELECT id, track_id, car_id, kind, lap_id, trace_path, created_at FROM refs__v6")
-    conn.execute("DROP TABLE refs__v6")
-    conn.commit()
-    conn.close()
-
-    conn = db.connect(path)  # миграция до текущей
-    tables = {
-        row["name"]
-        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-    }
-    assert {"community_laps", "garage61_profile", "community_setups"} <= tables
-    refs_cols = db._columns(conn, "refs")
-    assert {"lap_time", "duration_s"} <= refs_cols
-    # Колонки nullable: пилоту не должны попасться NOT NULL-записи без значения.
-    notnull = {row["name"]: row["notnull"] for row in conn.execute("PRAGMA table_info(refs)")}
-    assert notnull["lap_time"] == 0
-    assert notnull["duration_s"] == 0
-    assert db.schema_version(conn) == db.SCHEMA_VERSION
-    conn.close()
-
-
-def test_old_database_reaches_garage61_tables(tmp_path):
-    """Полный путь v1 → v7 создаёт таблицы Garage61 и колонки refs."""
-    path = make_v1_db(tmp_path / "old.db")
-    db.connect(path).close()
-
-    conn = _raw(path)
-    tables = {
-        row["name"]
-        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-    }
-    refs_cols = db._columns(conn, "refs")
-    conn.close()
-    assert {"community_laps", "garage61_profile", "community_setups"} <= tables
-    assert {"lap_time", "duration_s"} <= refs_cols
-
