@@ -32,6 +32,23 @@ from .realtime.engine import Engine
 from .traces import read_trace
 from .turns import Turn
 from .webdata import auth as webdata_auth
+from .api_models import (
+    # 1A — метрики и трассировки
+    LapDetailResponse, LapTraceResponse, CompareResponse, IdealLapResponse,
+    # 1B — сессии и каталоги
+    SessionRow, LapRow, CatalogCarRow, CatalogTrackRow, TurnRow,
+    # 1C — повороты и заметки
+    TurnResponse, TurnNoteRow, DeletedResponse,
+    # 1D — AI-инженер
+    AiStatusResponse, SetupResponse, ThreadDetailResponse, ThreadRow,
+    # 1E — настройки и профиль
+    SettingsResponse, ProviderSaveResponse, ProviderKeyDeleteResponse,
+    ProviderTestResponse, AppSettingsSaveResponse, PathValidationResponse,
+    ProfileResponse,
+    # 1F — auth, live, импорт
+    ImportResponse, LiveStatusResponse, AuthLoginResponse, SyncResponse,
+    OkResponse, AuthStatusResponse,
+)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
@@ -157,7 +174,7 @@ def _turns_of(conn: sqlite3.Connection, track_id: int, car_id: int) -> list[Turn
     ]
 
 
-@app.get("/api/sessions")
+@app.get("/api/sessions", response_model=list[SessionRow])
 def sessions() -> list[dict]:
     return _rows(
         "SELECT s.id, s.session_type, s.started_at, t.display_name AS track,"
@@ -176,7 +193,7 @@ class ImportRequest(BaseModel):
     force_analyse: bool = False
 
 
-@app.post("/api/import")
+@app.post("/api/import", response_model=ImportResponse)
 def import_telemetry(body: ImportRequest | None = None) -> dict:
     """Импорт файлов телеметрии (.ibt) из папки телеметрии в базу данных."""
     from . import ingest
@@ -220,7 +237,7 @@ def import_telemetry(body: ImportRequest | None = None) -> dict:
 
 
 
-@app.get("/api/sessions/{session_id}/laps")
+@app.get("/api/sessions/{session_id}/laps", response_model=list[LapRow])
 def session_laps(session_id: int) -> list[dict]:
     laps = _rows(
         "SELECT id, lap_no, lap_time, duration_s, is_clean, is_valid, is_out_lap,"
@@ -233,7 +250,7 @@ def session_laps(session_id: int) -> list[dict]:
     return laps
 
 
-@app.get("/api/catalog/cars")
+@app.get("/api/catalog/cars", response_model=list[CatalogCarRow])
 def catalog_cars() -> list[dict]:
     """Каталог машин из кэша. Пусто — ещё не синхронизировано, это не ошибка."""
     return _rows(
@@ -241,7 +258,7 @@ def catalog_cars() -> list[dict]:
     )
 
 
-@app.get("/api/catalog/tracks")
+@app.get("/api/catalog/tracks", response_model=list[CatalogTrackRow])
 def catalog_tracks() -> list[dict]:
     """Каталог трасс из кэша (метаданные + базовый URL карты)."""
     return _rows(
@@ -250,7 +267,7 @@ def catalog_tracks() -> list[dict]:
     )
 
 
-@app.get("/api/laps/{lap_id}")
+@app.get("/api/laps/{lap_id}", response_model=LapDetailResponse)
 def lap_detail(lap_id: int) -> dict:
     with _conn() as conn:
         lap = conn.execute(
@@ -304,7 +321,7 @@ def lap_detail(lap_id: int) -> dict:
     }
 
 
-@app.get("/api/laps/{lap_id}/trace")
+@app.get("/api/laps/{lap_id}/trace", response_model=LapTraceResponse)
 def lap_trace(lap_id: int, channels: str = "Speed,Throttle,Brake,SteeringWheelAngle") -> dict:
     with _conn() as conn:
         row = conn.execute("SELECT trace_path FROM laps WHERE id = ?", (lap_id,)).fetchone()
@@ -320,7 +337,7 @@ def lap_trace(lap_id: int, channels: str = "Speed,Throttle,Brake,SteeringWheelAn
     }
 
 
-@app.get("/api/tracks/{track_id}/cars/{car_id}/turns")
+@app.get("/api/tracks/{track_id}/cars/{car_id}/turns", response_model=list[TurnRow])
 def track_turns(track_id: int, car_id: int) -> list[dict]:
     """Разметка поворотов связки трасса+машина: у каждой машины она своя."""
     return _rows(
@@ -338,7 +355,7 @@ class TurnEdit(BaseModel):
     direction: str | None = None
 
 
-@app.patch("/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}")
+@app.patch("/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}", response_model=TurnResponse)
 def edit_turn(track_id: int, car_id: int, turn_no: int, edit: TurnEdit) -> dict:
     """Ручная правка границ поворота.
 
@@ -396,7 +413,7 @@ class TurnNote(BaseModel):
 _NOTES = "/api/tracks/{track_id}/cars/{car_id}/turns/{turn_no}/notes"
 
 
-@app.get(_NOTES)
+@app.get(_NOTES, response_model=list[TurnNoteRow])
 def list_turn_notes(track_id: int, car_id: int, turn_no: int) -> list[dict]:
     """Заметки пилота по повороту, в порядке добавления."""
     with _conn() as conn:
@@ -411,7 +428,7 @@ def list_turn_notes(track_id: int, car_id: int, turn_no: int) -> list[dict]:
         ]
 
 
-@app.post(_NOTES)
+@app.post(_NOTES, response_model=TurnNoteRow)
 def add_turn_note(track_id: int, car_id: int, turn_no: int, body: TurnNote) -> dict:
     """Добавить заметку к повороту. На метрики и подсказки не влияет."""
     note = body.note.strip()
@@ -429,7 +446,7 @@ def add_turn_note(track_id: int, car_id: int, turn_no: int, body: TurnNote) -> d
     return dict(row)
 
 
-@app.delete(_NOTES + "/{note_id}")
+@app.delete(_NOTES + "/{note_id}", response_model=DeletedResponse)
 def delete_turn_note(track_id: int, car_id: int, turn_no: int, note_id: int) -> dict:
     """Удалить одну заметку. Привязку к повороту проверяем, чтобы чужую не снести."""
     with _conn() as conn:
@@ -443,7 +460,7 @@ def delete_turn_note(track_id: int, car_id: int, turn_no: int, note_id: int) -> 
     return {"deleted": note_id}
 
 
-@app.get("/api/compare")
+@app.get("/api/compare", response_model=CompareResponse)
 def compare(lap: int, reference: int | None = None) -> dict:
     """Дельта круга к эталону: кривая по дистанции и разложение по поворотам."""
     with _conn() as conn:
@@ -498,7 +515,7 @@ def compare(lap: int, reference: int | None = None) -> dict:
     }
 
 
-@app.get("/api/laps/{lap_id}/ideal")
+@app.get("/api/laps/{lap_id}/ideal", response_model=IdealLapResponse)
 def lap_ideal(lap_id: int, scope: str = "all") -> dict:
     """Идеальный круг для трассы+машины этого круга.
 
@@ -650,7 +667,7 @@ def _engineer_stream(
         conn.close()
 
 
-@app.get("/api/ai/status")
+@app.get("/api/ai/status", response_model=AiStatusResponse)
 def ai_status() -> dict:
     """Настроен ли инженер и чем. Фронт по этому решает, что рисовать.
 
@@ -661,7 +678,7 @@ def ai_status() -> dict:
     return _provider_view() | {"default_question": engineer.DEFAULT_QUESTION}
 
 
-@app.get("/api/sessions/{session_id}/setup")
+@app.get("/api/sessions/{session_id}/setup", response_model=SetupResponse)
 def session_setup(session_id: int) -> dict:
     """Плоский сетап сессии. Пустой список ⇒ фронт предложит `reparse`."""
     with _conn() as conn:
@@ -732,7 +749,7 @@ def thread_message(thread_id: int, body: EngineerAsk) -> StreamingResponse:
     )
 
 
-@app.get("/api/threads/{thread_id}")
+@app.get("/api/threads/{thread_id}", response_model=ThreadDetailResponse)
 def get_thread(thread_id: int) -> dict:
     """Метаданные треда и вся история сообщений."""
     with _conn() as conn:
@@ -753,7 +770,7 @@ def get_thread(thread_id: int) -> dict:
     return {"thread": dict(thread), "messages": messages}
 
 
-@app.get("/api/sessions/{session_id}/threads")
+@app.get("/api/sessions/{session_id}/threads", response_model=list[ThreadRow])
 def list_session_threads(session_id: int) -> list[dict]:
     """Список тредов ИИ-инженера для конкретной сессии."""
     with _conn() as conn:
@@ -768,7 +785,7 @@ def list_session_threads(session_id: int) -> list[dict]:
         ]
 
 
-@app.get("/api/tracks/{track_id}/cars/{car_id}/threads")
+@app.get("/api/tracks/{track_id}/cars/{car_id}/threads", response_model=list[ThreadRow])
 def list_track_car_threads(track_id: int, car_id: int) -> list[dict]:
     """Все треды диалогов с ИИ-инженером по машине и трассе (сортировка/история)."""
     with _conn() as conn:
@@ -858,7 +875,7 @@ def reset_live_engine() -> None:
         _live = None
 
 
-@app.get("/api/live/status")
+@app.get("/api/live/status", response_model=LiveStatusResponse)
 def live_status() -> dict:
     """Подключён ли сим, фаза сессии, активен ли движок. Фронт решает, что рисовать."""
     eng = _get_live_engine()
@@ -966,7 +983,7 @@ def _provider_view() -> dict:
     }
 
 
-@app.get("/api/settings")
+@app.get("/api/settings", response_model=SettingsResponse)
 def get_settings() -> dict:
     """Всё для страницы настроек: провайдер, пути, их валидность."""
     settings = app_settings.load()
@@ -987,7 +1004,7 @@ def get_settings() -> dict:
     }
 
 
-@app.put("/api/settings/provider")
+@app.put("/api/settings/provider", response_model=ProviderSaveResponse)
 def save_provider(body: ProviderSettings) -> dict:
     """Записать ai.toml. Пустой/отсутствующий api_key не трогает сохранённый ключ."""
     if body.kind not in _PROVIDER_KINDS:
@@ -1009,7 +1026,7 @@ def save_provider(body: ProviderSettings) -> dict:
     return {"saved": True, "key_present": ai_config.get_api_key(cfg.kind) is not None}
 
 
-@app.delete("/api/settings/provider/key")
+@app.delete("/api/settings/provider/key", response_model=ProviderKeyDeleteResponse)
 def delete_provider_key(kind: str) -> dict:
     """Стереть сохранённый ключ провайдера из OS credential store."""
     if kind not in _PROVIDER_KINDS:
@@ -1018,7 +1035,7 @@ def delete_provider_key(kind: str) -> dict:
     return {"deleted": True}
 
 
-@app.post("/api/settings/provider/test")
+@app.post("/api/settings/provider/test", response_model=ProviderTestResponse)
 def test_provider(body: ProviderTestBody) -> dict:
     """Живой запрос к провайдеру с текущими полями формы, до Save.
 
@@ -1044,7 +1061,7 @@ def test_provider(body: ProviderTestBody) -> dict:
     return {"ok": True}
 
 
-@app.put("/api/settings/app")
+@app.put("/api/settings/app", response_model=AppSettingsSaveResponse)
 def save_app_settings(body: AppSettingsBody) -> dict:
     """Записать пути и предпочтения в data/settings.json."""
     if body.default_ideal_scope not in ("all", "session"):
@@ -1065,7 +1082,7 @@ def save_app_settings(body: AppSettingsBody) -> dict:
     }
 
 
-@app.get("/api/settings/validate")
+@app.get("/api/settings/validate", response_model=PathValidationResponse)
 def validate_path(path: str) -> dict:
     """Живая проверка пути для UI: существует ли папка и сколько в ней .ibt."""
     return app_settings.validate_dir(path)
@@ -1080,7 +1097,7 @@ def settings_page() -> FileResponse:
 # -- профиль пилота ----------------------------------------------------------
 
 
-@app.get("/api/profile")
+@app.get("/api/profile", response_model=ProfileResponse)
 def get_profile() -> dict:
     """Сводка профиля: идентичность, фавориты, скилл-оси, личные рекорды.
 
@@ -1136,7 +1153,7 @@ class LoginBody(BaseModel):
     client_secret: str
 
 
-@app.post("/api/auth/login")
+@app.post("/api/auth/login", response_model=AuthLoginResponse)
 def auth_login(body: LoginBody, background: BackgroundTasks) -> dict:
     """Живой вход в iRacing (OAuth2). Успех: фоновый sync + {ok:true}; провал: 401."""
     from .webdata import client as webdata_client
@@ -1152,7 +1169,7 @@ def auth_login(body: LoginBody, background: BackgroundTasks) -> dict:
     return {"ok": True}
 
 
-@app.post("/api/auth/sync", dependencies=[Depends(require_auth)])
+@app.post("/api/auth/sync", dependencies=[Depends(require_auth)], response_model=SyncResponse)
 def auth_sync() -> dict:
     """Ручная синхронизация из настроек. Офлайн (нет живого клиента) — 503."""
     from .webdata import sync as webdata_sync
@@ -1164,14 +1181,14 @@ def auth_sync() -> dict:
             "profile": result.profile}
 
 
-@app.post("/api/auth/logout")
+@app.post("/api/auth/logout", response_model=OkResponse)
 def auth_logout() -> dict:
     """Выход: чистит keyring, email и состояние процесса."""
     webdata_auth.logout()
     return {"ok": True}
 
 
-@app.get("/api/auth/status")
+@app.get("/api/auth/status", response_model=AuthStatusResponse)
 def auth_status() -> dict:
     """Состояние входа для фронта: что рисовать (логин / дашборд / офлайн-баннер)."""
     settings = app_settings.load()
