@@ -1149,7 +1149,7 @@ git commit -m "refactor(frontend): общая обвязка внутренни�
 Ни один селектор не должен остаться нераспределённым: список выше сверить с
 полным перечнем из эталона и дополнить, если что-то не попало.
 
-- [ ] **Шаг 2: перенести стили и разметку**
+- [x] **Шаг 2: перенести стили и разметку**
 
 Переносить дословно. Обязательно сохранить:
 - сетку панелей и её `@media` из `web/analysis.html`;
@@ -1163,7 +1163,7 @@ git commit -m "refactor(frontend): общая обвязка внутренни�
 Замена токенов на этой странице не нужна: `analysis.html` — источник
 канонических имён (`--ink`, `--muted`, `--good`, `--bad`).
 
-- [ ] **Шаг 3: сохранить защиту от гонки запросов**
+- [x] **Шаг 3: сохранить защиту от гонки запросов**
 
 `CLAUDE.md` описывает инвариант: таблица поворотов сводит два параллельных
 ответа (`/api/compare` и `/api/laps/{id}/ideal`), а быстрое переключение
@@ -1172,14 +1172,14 @@ git commit -m "refactor(frontend): общая обвязка внутренни�
 номер последнего запроса и в обработчике сравнивать со своим, устаревший
 результат не применять.
 
-- [ ] **Шаг 4: сохранить обработку ошибок HTTP**
+- [x] **Шаг 4: сохранить обработку ошибок HTTP**
 
 Инвариант из `CLAUDE.md`: у ошибки FastAPI тело тоже JSON (`{"detail": …}`),
 поэтому без проверки `response.ok` оно уезжает дальше как данные. Проверить,
 что `shared/api/client.ts` проверяет `ok` и что 404 (законно нет эталона, нет
 чистых кругов) гасится отдельно от прочих ошибок, а те показываются баннером.
 
-- [ ] **Шаг 5: сравнить с эталоном**
+- [x] **Шаг 5: сравнить с эталоном**
 
 `http://127.0.0.1:8799/analysis.html` против `http://127.0.0.1:5173/analysis`.
 Сверить: таблицу поворотов с дельтами, график трасс, плитки метрик, панель
@@ -1187,7 +1187,7 @@ git commit -m "refactor(frontend): общая обвязка внутренни�
 Нужна база с импортированной сессией — если её нет, выполнить
 `uv run iracing-coach import` на реальных `.ibt`.
 
-- [ ] **Шаг 6: коммит**
+- [x] **Шаг 6: коммит**
 
 ```bash
 git add frontend/src/pages/analysis frontend/src/widgets
@@ -1207,7 +1207,7 @@ git commit -m "feat(frontend): разбор заездов по эталонно
 - Потребляет: `TopBar`, `chrome.css`, `liveTelemetryStore`.
 - Отдаёт: маршрут `/live`.
 
-- [ ] **Шаг 1: перенести с заменой токенов**
+- [x] **Шаг 1: перенести с заменой токенов**
 
 `live.html` объявлял `--ink: #e8e8e8` и `--ink-dim: #8a8a8a`, а канон — это
 `--ink-2` и `--muted`. При переносе каждое `var(--ink)` заменить на
@@ -1220,20 +1220,20 @@ git commit -m "feat(frontend): разбор заездов по эталонно
 (`.green`/`.yellow`/`.red`/`.white`/`.checkered` — флаги, `.pit`, `.warn`,
 `.calm`), оба `@media` из `web/live.html`.
 
-- [ ] **Шаг 2: сохранить непрерывную дельту**
+- [x] **Шаг 2: сохранить непрерывную дельту**
 
 Последняя спека проекта (`docs/superpowers/specs/2026-07-25-live-delta-design.md`)
 и план `docs/superpowers/plans/2026-07-26-live-delta.md` описывают live-дельту
 к лучшему кругу. Прочитать их и убедиться, что порт сохраняет её отрисовку
 (`.delta-slot`, знак и цвет) и частоту обновления.
 
-- [ ] **Шаг 3: сравнить с эталоном**
+- [x] **Шаг 3: сравнить с эталоном**
 
 `http://127.0.0.1:8799/live.html` против `http://127.0.0.1:5173/live`.
 Без запущенного iRacing проверяется офлайн-состояние: баннер «нет
 соединения», пустые слоты. Если iRacing запущен — сверить поток.
 
-- [ ] **Шаг 4: коммит**
+- [x] **Шаг 4: коммит**
 
 ```bash
 git add frontend/src/pages/live frontend/src/widgets/live-hud
@@ -1252,7 +1252,7 @@ git commit -m "feat(frontend): живая телеметрия по эталон
 - Потребляет: `TopBar`, `chrome.css`, `profileStore`.
 - Отдаёт: маршрут `/profile`.
 
-- [ ] **Шаг 1: перенести с заменой токенов**
+- [x] **Шаг 1: перенести с заменой токенов**
 
 `var(--ink-dim)` → `var(--muted)`, `var(--ok)` → `var(--good)`.
 
@@ -1263,13 +1263,13 @@ git commit -m "feat(frontend): живая телеметрия по эталон
 `.lap-rank`/`.lap-time`/`.lap-track`/`.lap-car`/`.lap-date`, блок избранного
 `.fav*`, `@media` из `web/profile.html`.
 
-- [ ] **Шаг 2: сравнить с эталоном**
+- [x] **Шаг 2: сравнить с эталоном**
 
 `http://127.0.0.1:8799/profile.html` против `http://127.0.0.1:5173/profile`.
 Профиль требует входа; если учётки нет, сверять по офлайн-состоянию
 (сводка считается по локальной базе, `GET /api/profile` открыт).
 
-- [ ] **Шаг 3: коммит**
+- [x] **Шаг 3: коммит**
 
 ```bash
 git add frontend/src/pages/profile
@@ -1288,7 +1288,7 @@ git commit -m "feat(frontend): профиль по эталонному маке
 - Потребляет: `TopBar`, `chrome.css`, `settingsStore`, `authStore` (выход).
 - Отдаёт: маршрут `/settings`.
 
-- [ ] **Шаг 1: перенести с заменой токенов**
+- [x] **Шаг 1: перенести с заменой токенов**
 
 `var(--ink)` → `var(--ink-2)`, `var(--ink-dim)` → `var(--muted)`,
 `var(--ok)` → `var(--good)`, `var(--ok-soft)` → `var(--good-soft)`.
@@ -1299,18 +1299,18 @@ git commit -m "feat(frontend): профиль по эталонному маке
 `.pill`/`.led` — индикаторы состояния синхронизации, `.future`/`.future-note`
 — блок «будет позже», `@media` из `web/settings.html`.
 
-- [ ] **Шаг 2: сохранить выход**
+- [x] **Шаг 2: сохранить выход**
 
 Выход живёт именно здесь (развилка его не показывает). Проверить, что кнопка
 зовёт `POST /api/auth/logout` и после успеха уводит на `/`.
 
-- [ ] **Шаг 3: сравнить с эталоном**
+- [x] **Шаг 3: сравнить с эталоном**
 
 `http://127.0.0.1:8799/settings.html` против `http://127.0.0.1:5173/settings`.
 Проверить: сохранение поля показывает `.is-saved`, индикатор синхронизации
 меняет цвет, переключатели переключаются.
 
-- [ ] **Шаг 4: коммит**
+- [x] **Шаг 4: коммит**
 
 ```bash
 git add frontend/src/pages/settings
@@ -1337,7 +1337,7 @@ git commit -m "feat(frontend): настройки по эталонному ма
 - Отдаёт: `authStore.status` и `authStore.fetchStatus(): Promise<void>`; guard
   на маршруте `profile`.
 
-- [ ] **Шаг 1: завести раннер тестов**
+- [x] **Шаг 1: завести раннер тестов**
 
 Тестов у фронтенда сейчас нет вовсе. Поставить Vitest:
 
@@ -1347,7 +1347,7 @@ cd frontend && npm i -D vitest
 
 В `package.json` в `scripts`: `"test": "vitest run"`.
 
-- [ ] **Шаг 2: написать падающий тест**
+- [x] **Шаг 2: написать падающий тест**
 
 Создать `frontend/src/app/router/index.spec.ts`:
 
@@ -1382,7 +1382,7 @@ describe('гейт профиля', () => {
 })
 ```
 
-- [ ] **Шаг 3: убедиться, что тест падает**
+- [x] **Шаг 3: убедиться, что тест падает**
 
 ```bash
 cd frontend && npm test
@@ -1391,7 +1391,7 @@ cd frontend && npm test
 Ожидается: FAIL — `attachAuthGuard` и `routes` не экспортируются из
 `app/router/index.ts`.
 
-- [ ] **Шаг 4: реализовать**
+- [x] **Шаг 4: реализовать**
 
 В `frontend/src/app/router/index.ts` вынести `routes` в экспорт и добавить:
 
@@ -1420,7 +1420,7 @@ export function attachAuthGuard(router: Router, probe: AuthProbe): void {
 после `app.use(router)`, где `isAuthenticated` в сторе дёргает
 `GET /api/auth/status` и отдаёт поле `authenticated`.
 
-- [ ] **Шаг 5: убедиться, что тест проходит**
+- [x] **Шаг 5: убедиться, что тест проходит**
 
 ```bash
 cd frontend && npm test
@@ -1428,13 +1428,13 @@ cd frontend && npm test
 
 Ожидается: PASS, три теста.
 
-- [ ] **Шаг 6: проверить руками**
+- [x] **Шаг 6: проверить руками**
 
 Без учётки: перейти `/main` → «Profile». Ожидается: адрес становится
 `/?next=/profile`, показана страница входа. Набрать `/profile` руками —
 серверный редирект приводит туда же.
 
-- [ ] **Шаг 7: коммит**
+- [x] **Шаг 7: коммит**
 
 ```bash
 git add frontend/src/app/router frontend/src/entities/auth frontend/src/main.ts frontend/package.json
@@ -1454,7 +1454,7 @@ git commit -m "fix(frontend): клиентский гейт профиля, се
 - Изменить: `.gitignore`, `CLAUDE.md`, `README.md`, `.claude/launch.json`
 - Тест: `tests/test_api.py`
 
-- [ ] **Шаг 1: написать падающий тест на понятный отказ**
+- [x] **Шаг 1: написать падающий тест на понятный отказ**
 
 Добавить в `tests/test_api.py`:
 
@@ -1472,7 +1472,7 @@ def test_missing_build_says_what_to_do(monkeypatch, client):
     assert "npm run build" in response.text
 ```
 
-- [ ] **Шаг 2: убедиться, что тест падает**
+- [x] **Шаг 2: убедиться, что тест падает**
 
 ```bash
 uv run pytest tests/test_api.py::test_missing_build_says_what_to_do -v
@@ -1480,7 +1480,7 @@ uv run pytest tests/test_api.py::test_missing_build_says_what_to_do -v
 
 Ожидается: FAIL — сейчас отдаётся либо 200 со старым html, либо 500.
 
-- [ ] **Шаг 3: реализовать**
+- [x] **Шаг 3: реализовать**
 
 В `iracing_coach/api.py` заменить `_page()`:
 
@@ -1501,7 +1501,7 @@ def _page() -> FileResponse:
 Все вызовы `_page("…")` заменить на `_page()`. В `profile_page()` — тот же
 разбор, но с `_NO_STORE`.
 
-- [ ] **Шаг 4: прогнать тесты**
+- [x] **Шаг 4: прогнать тесты**
 
 ```bash
 uv run pytest -q
@@ -1511,7 +1511,7 @@ uv run pytest -q
 `test_pages_are_revalidated_by_browser` должен остаться зелёным —
 `_REVALIDATE` на месте.
 
-- [ ] **Шаг 5: закрепить, что сборка коммитится**
+- [x] **Шаг 5: закрепить, что сборка коммитится**
 
 Собранный фронтенд коммитится: `uv sync` должен остаться единственной
 установкой для того, кто не трогает фронтенд, а `npm run build` перед каждым
@@ -1531,7 +1531,7 @@ find web/dist -type f -size +10M
 Добавить в `.claude/launch.json` конфигурацию, поднимающую Vite на 5173
 рядом с uvicorn, — для работы над фронтендом с горячей перезагрузкой.
 
-- [ ] **Шаг 6: обновить CLAUDE.md**
+- [x] **Шаг 6: обновить CLAUDE.md**
 
 Раздел «Фронтенд: Vue без сборки» устарел целиком. Переписать:
 - сборка есть, стек — Vite + Vue 3 SFC + TS + Pinia + vue-router;
@@ -1547,12 +1547,12 @@ find web/dist -type f -size +10M
 - сохранить как есть разделы про `no-cache`/`no-store` и про проверку
   `response.ok` — они по-прежнему верны.
 
-- [ ] **Шаг 7: обновить README**
+- [x] **Шаг 7: обновить README**
 
 Добавить установку фронтенда и команды `npm run dev` / `npm run build`,
 поправить упоминания `web/*.html`.
 
-- [ ] **Шаг 8: коммит**
+- [x] **Шаг 8: коммит**
 
 ```bash
 git add -A
@@ -1573,12 +1573,12 @@ git commit -m "chore: сборка фронтенда как часть запу
   `web/track_loop.webm`, `frontend/scripts/reference-server.mjs`
 - Изменить: `frontend/package.json` (убрать скрипт `reference`), `tests/test_api.py`
 
-- [ ] **Шаг 1: убедиться, что все шесть страниц приняты**
+- [x] **Шаг 1: убедиться, что все шесть страниц приняты**
 
 Пройти по Задачам 3–9 и проверить, что чекбокс сравнения с эталоном отмечен у
 каждой. Если хоть одна не сверена — остановиться, эталон ещё нужен.
 
-- [ ] **Шаг 2: перенести оставшиеся ассеты**
+- [x] **Шаг 2: перенести оставшиеся ассеты**
 
 Убедиться, что `frontend/public/` содержит `fonts.css`, `fonts/`,
 `track_loop.webm`, `favicon.svg` — всё, на что ссылается собранное
@@ -1591,7 +1591,7 @@ cd frontend && npm run build
 Затем открыть `http://127.0.0.1:8712/` и в панели сети браузера проверить: ни
 одного 404, ни одного запроса за пределы origin.
 
-- [ ] **Шаг 3: удалить эталон и стенд**
+- [x] **Шаг 3: удалить эталон и стенд**
 
 ```bash
 git rm web/analysis.html web/live.html web/login.html web/main.html web/profile.html web/settings.html web/fonts.css web/track_loop.webm frontend/scripts/reference-server.mjs
@@ -1600,7 +1600,7 @@ git rm -r web/fonts web/vendor
 
 Из `frontend/package.json` убрать скрипт `reference`.
 
-- [ ] **Шаг 4: почистить тесты**
+- [x] **Шаг 4: почистить тесты**
 
 Найти в `tests/` все упоминания удалённых файлов и путей `web/*.html`:
 
@@ -1612,7 +1612,7 @@ uv run pytest -q
 `web/dist/index.html`. `test_pages_are_revalidated_by_browser` оставить: он
 про заголовки, а не про имена файлов.
 
-- [ ] **Шаг 5: финальная проверка**
+- [x] **Шаг 5: финальная проверка**
 
 ```bash
 uv run pytest -q
@@ -1630,7 +1630,7 @@ cd frontend && npm test && npm run build
 `/analysis`, `/live`, `/profile`, `/settings`. Проверить, что консоль браузера
 чиста.
 
-- [ ] **Шаг 6: коммит**
+- [x] **Шаг 6: коммит**
 
 ```bash
 git add -A
