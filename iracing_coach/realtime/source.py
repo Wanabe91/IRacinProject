@@ -20,6 +20,7 @@ from typing import Protocol, runtime_checkable
 
 import numpy as np
 
+from .. import session_info
 from ..ibt import IbtFile
 
 #: Каналы, которые realtime читает из сима/файла. Отсутствующие в конкретном
@@ -129,6 +130,19 @@ class Frame:
     rpm_blink: float = 0.0
 
 
+@dataclass(frozen=True)
+class Identity:
+    """Кто едет и где — ключ, по которому ищется эталон.
+
+    Поля названы по колонкам базы намеренно: `track_name` — это `tracks.ir_name`,
+    `car_path` — `cars.ir_path`. Эталон размечен на связку трасса+машина, потому
+    что и границы поворотов, и точка торможения зависят от машины.
+    """
+
+    track_name: str
+    car_path: str
+
+
 def _get(cols: dict[str, np.ndarray], name: str, i: int, default):
     """Значение канала на индексе `i`, либо дефолт, если канала нет в источнике."""
     arr = cols.get(name)
@@ -170,6 +184,10 @@ class TelemetrySource(Protocol):
     — движку больше нечего ждать. У живого сима это обычная жизнь: пилот вышел в
     меню, сменилась сессия, перезапустился iRacing. Движок обязан различать их,
     иначе один разрыв связи хоронит `/live` до перезапуска сервера.
+
+    `identity()` отдаёт связку трасса+машина либо None, если её нельзя прочитать.
+    None — обычный ответ, а не сбой: без сима, на неполном session info и на
+    чужом источнике эталона просто не будет.
     """
 
     reconnects: bool
@@ -177,6 +195,8 @@ class TelemetrySource(Protocol):
     def connected(self) -> bool: ...
 
     def frames(self) -> Iterator[Frame]: ...
+
+    def identity(self) -> Identity | None: ...
 
 
 @dataclass
@@ -190,6 +210,14 @@ class ReplaySource:
 
     def connected(self) -> bool:
         return Path(self.path).is_file()
+
+    def identity(self) -> Identity | None:
+        try:
+            with IbtFile(self.path) as fh:
+                info = fh.session_info
+        except Exception:  # noqa: BLE001 — файла нет или он битый: эталона не будет
+            return None
+        return Identity(track_name=info.track_name, car_path=info.car_path)
 
     def frames(self) -> Iterator[Frame]:
         with IbtFile(self.path) as fh:
@@ -213,6 +241,10 @@ class IrsdkSource:
     poll_hz: float = 60.0
     reconnects: bool = True
     _ir: object = None
+
+    #: Блоки session info, из которых собирается идентичность. WeekendInfo даёт
+    #: трассу, DriverInfo — машину игрока (через DriverCarIdx).
+    _IDENTITY_BLOCKS = ("WeekendInfo", "DriverInfo")
 
     def _sdk(self):
         if self._ir is None:
@@ -244,6 +276,44 @@ class IrsdkSource:
             return bool(getattr(ir, "is_initialized", False) and getattr(ir, "is_connected", False))
         except Exception:  # noqa: BLE001 — сим исчез из-под mmap: это обрыв связи
             return False
+
+    def identity(self) -> Identity | None:
+        """Связка трасса+машина из session info сима.
+
+        Блоки берутся СЫРЫМИ и разбираются нашим `session_info.parse`, а не
+        YAML-разбором внутри pyirsdk: DriverInfo несёт имена пилотов, а строгий
+        парсер на них ломается — ровно поэтому `session_info.py` и написан
+        регэкспами.
+
+        `_get_session_info_binary` — приватный метод pyirsdk. Версия зафиксирована
+        в lock-файле, а обёртка превращает её пропажу в «нет эталона» вместо
+        падения цикла чтения.
+
+        Самодостаточен по инициализации: метод держит свой контракт независимо
+        от того, кто и когда его позвал, а не только когда движок уже прошёл
+        через `frames()`. Если SDK ещё не поднят (`_header` внутри pyirsdk
+        `None` до `startup()`), пробуем поднять его сами через `connected()` —
+        и если сим всё равно не встал, честно отдаём `None`, а не наблюдаем,
+        как `_get_session_info_binary` падает `AttributeError` на неинициализированном
+        `_header`.
+        """
+        ir = self._sdk()
+        if not getattr(ir, "is_initialized", True):
+            self.connected()  # дозвать startup(), раз ещё не звали
+            if not getattr(ir, "is_initialized", True):
+                return None
+        try:
+            encoding = "utf-8" if ir.is_session_info_utf8 else "cp1252"
+            blocks = []
+            for key in self._IDENTITY_BLOCKS:
+                raw = ir._get_session_info_binary(key)
+                if raw is None:
+                    return None
+                blocks.append(bytes(raw).decode(encoding, errors="replace"))
+            info = session_info.parse("\n".join(blocks))
+        except Exception:  # noqa: BLE001 — сима нет или SDK сменил внутренности
+            return None
+        return Identity(track_name=info.track_name, car_path=info.car_path)
 
     def frames(self) -> Iterator[Frame]:
         ir = self._sdk()

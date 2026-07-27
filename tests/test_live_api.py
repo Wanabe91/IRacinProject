@@ -54,3 +54,35 @@ def test_live_page_served():
     r = client.get("/live")
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
+
+
+def test_live_engine_gets_reference_provider(tmp_path, monkeypatch):
+    """Живой движок обязан уметь грузить эталон — иначе слот дельты навсегда
+    останется пустым, и это будет выглядеть как баг фронта."""
+    from iracing_coach import db
+    from iracing_coach.realtime.reference import SqliteReferences
+
+    monkeypatch.setattr(db, "DEFAULT_DB_PATH", tmp_path / "live.db")
+    db.connect(tmp_path / "live.db").close()          # свежая база актуальной версии
+    api.reset_live_engine()
+    eng = api._get_live_engine()
+    assert isinstance(eng.references, SqliteReferences)
+    api.reset_live_engine()
+
+
+def test_live_engine_survives_unusable_schema(tmp_path, monkeypatch):
+    """Непригодная схема — это «нет эталона», а не мёртвая живая страница:
+    поток телеметрии от базы не зависит."""
+    from iracing_coach import db
+    from iracing_coach.realtime.reference import NullReferences
+
+    stale = tmp_path / "stale.db"
+    conn = db.connect(stale)
+    conn.execute(f"PRAGMA user_version = {db.SCHEMA_VERSION - 1}")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(db, "DEFAULT_DB_PATH", stale)
+    api.reset_live_engine()
+    eng = api._get_live_engine()
+    assert isinstance(eng.references, NullReferences)
+    api.reset_live_engine()
