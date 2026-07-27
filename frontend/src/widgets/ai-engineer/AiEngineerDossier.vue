@@ -1,103 +1,103 @@
 <template>
-  <div class="ai-engineer-drawer" :class="{ open: aiStore.engineerOpen }">
-    <div class="drawer-header">
-      <div class="drawer-title">
-        <span class="dot-accent"></span>
-        <span>AI Setup Analyst</span>
+  <div class="panel accent eng-panel">
+    <div class="panel-head" style="margin-bottom:0">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="title-dot"></span>
+        <div class="panel-title lit">Race Engineer</div>
       </div>
-      <button class="close-btn" @click="aiStore.toggleEngineer">&times;</button>
+      <button type="button" class="eng-toggle" @click="aiStore.toggleEngineer">
+        {{ aiStore.engineerOpen ? 'Свернуть' : 'Открыть' }}
+      </button>
     </div>
 
-    <div class="drawer-body">
-      <!-- Tabs -->
-      <div class="eng-tabs">
-        <button
-          class="eng-tab"
-          :class="{ on: aiStore.engTab === 'chats' }"
-          @click="aiStore.engTab = 'chats'"
-        >
-          Chats
-        </button>
-        <button
-          class="eng-tab"
-          :class="{ on: aiStore.engTab === 'setup' }"
-          @click="aiStore.engTab = 'setup'"
-        >
-          Setup Params
-        </button>
-      </div>
-
-      <!-- Chats Tab -->
-      <div v-if="aiStore.engTab === 'chats'" class="chats-view">
-        <div class="thread-list">
-          <div
-            v-for="t in aiStore.trackThreads"
-            :key="t.id"
-            class="thread-item"
-            :class="{ on: aiStore.selectedThreadId === t.id }"
-            @click="aiStore.loadThread(t.id)"
-          >
-            <div class="thread-info">
-              <span class="thread-name">{{ t.title || `Analysis #${t.id}` }}</span>
-              <span class="thread-meta">{{ t.created_at }}</span>
+    <div v-if="aiStore.engineerOpen" class="eng-body">
+      <div class="eng-grid">
+        <div>
+          <div class="setup-header">
+            <div class="panel-title">
+              Setup <span v-if="aiStore.setup && aiStore.setup.length" class="panel-note">({{ filteredSetup.length }})</span>
             </div>
-            <button
-              class="thread-delete-btn"
-              title="Delete thread"
-              @click.stop="onDeleteThread(t.id)"
-            >
-              &times;
-            </button>
+            <input
+              v-if="aiStore.setup && aiStore.setup.length"
+              v-model="setupQuery"
+              type="text"
+              class="setup-search"
+              placeholder="Поиск по сетапу…"
+            />
+          </div>
+          <div v-if="aiStore.setup && aiStore.setup.length" class="eng-setup">
+            <div v-for="(group, category) in groupedSetup" :key="category" class="setup-group">
+              <div class="setup-group-title">{{ category }}</div>
+              <div v-for="p in group" :key="p.path || p.key" class="setup-row">
+                <span class="setup-key" :title="p.path || p.key">{{ p.shortKey || p.key }}</span>
+                <span class="setup-val">{{ p.raw || p.val }}</span>
+              </div>
+            </div>
+            <div v-if="!filteredSetup.length" class="eng-note" style="padding:10px 0">
+              Ничего не найдено по запросу «{{ setupQuery }}».
+            </div>
+          </div>
+          <div v-else class="eng-note">
+            Сетап не считан из <code>.ibt</code>. Запусти <code>iracing-coach reparse</code>.
           </div>
         </div>
 
-        <!-- Chat Answer -->
-        <div class="chat-output">
-          <div v-if="aiStore.engineerRunning" class="eng-activity-bar">
-            <span class="eng-thinking-pulse"></span>
-            <span class="eng-activity-text">{{ aiStore.toolActivity || 'Analyst thinking…' }}</span>
+        <div>
+          <div v-if="aiStore.aiStatus && !aiStore.aiStatus.configured" class="eng-note">
+            Инженер не подключён. Задай провайдера на <a href="/settings">странице настроек</a>.
           </div>
 
-          <div v-if="aiStore.engineerError" class="eng-err">
-            {{ aiStore.engineerError }}
-          </div>
+          <template v-else-if="aiStore.aiStatus">
+            <div v-if="(aiStore.aiStatus as any)?.kind === 'anthropic' && !(aiStore.aiStatus as any)?.key_present" class="eng-err">
+              Ключ ({{ (aiStore.aiStatus as any)?.api_key_env || '—' }}) не найден в окружении сервера — разбор не запустится.
+            </div>
 
-          <div
-            v-if="aiStore.engineerText"
-            class="eng-answer"
-            :class="{ streaming: aiStore.engineerRunning }"
-            v-html="formattedText"
-          ></div>
-        </div>
+            <div class="eng-actions">
+              <button type="button" class="eng-btn" :disabled="aiStore.engineerRunning || aiStore.loadingThread" @click="runEngineer">
+                {{ aiStore.selectedThreadId ? 'Пересобрать' : 'Разобрать' }}
+              </button>
+              <select
+                v-if="aiStore.trackThreads && aiStore.trackThreads.length"
+                v-model="aiStore.selectedThreadId"
+                class="thread-select"
+                aria-label="История чатов"
+                @change="aiStore.loadThread(aiStore.selectedThreadId!)"
+              >
+                <option v-for="t in aiStore.trackThreads" :key="t.id" :value="t.id">
+                  {{ t.title || `Analysis #${t.id}` }}
+                </option>
+              </select>
+              <span class="panel-note">{{ (aiStore.aiStatus as any)?.kind || aiStore.aiStatus.provider_kind }} · {{ aiStore.aiStatus.model }}</span>
+            </div>
 
-        <!-- Input Ask Area -->
-        <div class="chat-input-area">
-          <textarea
-            v-model="aiStore.askText"
-            placeholder="Ask AI analyst about setup or lap performance..."
-            rows="2"
-            @keydown.enter.prevent="submitAsk"
-          ></textarea>
-          <button
-            class="send-btn"
-            :disabled="aiStore.engineerRunning || !aiStore.askText.trim()"
-            @click="submitAsk"
-          >
-            Send
-          </button>
-        </div>
-      </div>
+            <div v-if="aiStore.engineerRunning || aiStore.loadingThread || aiStore.toolActivity" class="eng-activity-bar">
+              <span class="eng-thinking-pulse"></span>
+              <span class="eng-activity-text">
+                {{ aiStore.loadingThread ? 'Загрузка истории диалога…' : (aiStore.toolActivity || 'Инженер размышляет над решением…') }}
+              </span>
+            </div>
 
-      <!-- Setup Tab -->
-      <div v-else class="setup-view">
-        <div v-if="aiStore.setup && aiStore.setup.length" class="setup-list">
-          <div v-for="(item, idx) in aiStore.setup" :key="idx" class="setup-item">
-            <span class="setup-key">{{ item.key }}</span>
-            <span class="setup-val">{{ item.val }}</span>
-          </div>
-        </div>
-        <div v-else class="empty-setup">
-          No setup data for this session.
+            <div class="eng-answer" :class="{ streaming: aiStore.engineerRunning }" v-html="renderedEngineerText"></div>
+            <div v-if="aiStore.engineerError" class="eng-err">{{ aiStore.engineerError }}</div>
+
+            <div v-if="aiStore.selectedThreadId" class="eng-ask">
+              <input
+                v-model="aiStore.askText"
+                type="text"
+                placeholder="Спросить инженера…"
+                :disabled="aiStore.engineerRunning"
+                @keyup.enter="askEngineer"
+              />
+              <button
+                type="button"
+                class="eng-btn secondary"
+                :disabled="aiStore.engineerRunning || !aiStore.askText.trim()"
+                @click="askEngineer"
+              >
+                Спросить
+              </button>
+            </div>
+          </template>
         </div>
       </div>
     </div>
@@ -105,258 +105,387 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useAiEngineerStore } from '@/entities/ai-engineer/model/aiEngineerStore'
 import { useSessionStore } from '@/entities/session/model/sessionStore'
 
 const aiStore = useAiEngineerStore()
 const sessionStore = useSessionStore()
 
-const formattedText = computed(() => {
+const setupQuery = ref('')
+
+const filteredSetup = computed(() => {
+  if (!aiStore.setup) return []
+  const q = setupQuery.value.trim().toLowerCase()
+  if (!q) return aiStore.setup
+  return aiStore.setup.filter((p: any) => {
+    const k = (p.path || p.key || '').toLowerCase()
+    const v = (p.raw || p.val || '').toLowerCase()
+    return k.includes(q) || v.includes(q)
+  })
+})
+
+const groupedSetup = computed(() => {
+  const groups: Record<string, any[]> = {}
+  for (const item of filteredSetup.value) {
+    const cat = String((item as any).category || 'General')
+    if (!groups[cat]) groups[cat] = []
+    groups[cat].push(item)
+  }
+  return groups
+})
+
+const renderedEngineerText = computed(() => {
   if (!aiStore.engineerText) return ''
-  // Basic markdown formatting
   return aiStore.engineerText
-    .replace(/^### (.*$)/gim, '<h3>$1</h3>')
-    .replace(/^## (.*$)/gim, '<h2>$1</h2>')
-    .replace(/^# (.*$)/gim, '<h1>$1</h1>')
+    .replace(/^### (.*$)/gim, '<h3 class="md-h3">$1</h3>')
+    .replace(/^## (.*$)/gim, '<h2 class="md-h2">$1</h2>')
+    .replace(/^# (.*$)/gim, '<h1 class="md-h1">$1</h1>')
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
+    .replace(/`([^`]+)`/g, '<code class="md-inline-code">$1</code>')
     .replace(/\n/g, '<br/>')
 })
 
-function submitAsk() {
-  const q = aiStore.askText.trim()
-  if (!q || !sessionStore.activeSessionId) return
-  aiStore.askText = ''
-  aiStore.startAnalysis(sessionStore.activeSessionId, q)
+function runEngineer() {
+  if (sessionStore.activeSessionId != null) {
+    aiStore.startAnalysis(sessionStore.activeSessionId)
+  }
 }
 
-function onDeleteThread(tid: number) {
-  if (!sessionStore.activeSessionId) return
-  aiStore.deleteThread(tid, sessionStore.activeSessionId)
+function askEngineer() {
+  const q = aiStore.askText.trim()
+  if (!q || sessionStore.activeSessionId == null) return
+  aiStore.askText = ''
+  aiStore.startAnalysis(sessionStore.activeSessionId, q)
 }
 </script>
 
 <style scoped>
-.ai-engineer-drawer {
-  position: fixed;
-  top: 0;
-  right: -420px;
-  width: 400px;
-  height: 100vh;
-  background: rgba(14, 14, 14, 0.95);
-  backdrop-filter: blur(16px);
-  border-left: 1px solid var(--edge);
-  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.7);
-  z-index: 200;
+.eng-panel {
+  margin-top: 14px;
+}
+
+.title-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(255, 45, 45, 0.7);
+  flex: none;
+}
+
+.eng-toggle {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.eng-toggle:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  color: var(--ink);
+}
+
+.eng-body {
   display: flex;
   flex-direction: column;
-  transition: right 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  gap: 14px;
+  margin-top: 14px;
 }
 
-.ai-engineer-drawer.open {
-  right: 0;
+.eng-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 18px;
+  align-items: start;
 }
 
-.drawer-header {
+.eng-actions {
   display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--edge);
+  margin-bottom: 10px;
 }
 
-.drawer-title {
+.eng-btn {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #ffdada;
+  background: rgba(255, 45, 45, 0.16);
+  border: 1px solid rgba(255, 45, 45, 0.4);
+  border-radius: 8px;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+
+.eng-btn:hover:not(:disabled) {
+  background: rgba(255, 45, 45, 0.26);
+  color: #fff;
+}
+
+.eng-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.eng-btn.secondary {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--ink-2);
+}
+
+.eng-btn.secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+
+.eng-answer {
+  line-height: 1.6;
+  font-size: 14px;
+  color: var(--ink-2);
+  min-height: 22px;
+}
+
+.eng-answer :deep(.md-p) {
+  margin-bottom: 8px;
+}
+
+.eng-answer :deep(.md-h1),
+.eng-answer :deep(.md-h2),
+.eng-answer :deep(.md-h3) {
+  font-family: var(--display);
+  font-weight: 700;
+  color: #fff;
+  margin: 12px 0 6px 0;
+  letter-spacing: 0.5px;
+}
+
+.eng-answer :deep(.md-h1) {
+  font-size: 16px;
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 4px;
+}
+
+.eng-answer :deep(.md-h2) {
+  font-size: 15px;
+  color: #ff7a7a;
+}
+
+.eng-answer :deep(.md-h3) {
+  font-size: 14px;
+  color: #cfcfcf;
+}
+
+.eng-answer :deep(.md-inline-code) {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-family: monospace;
+  font-size: 13px;
+  color: #ff7a7a;
+}
+
+.eng-answer.streaming::after {
+  content: "▍";
+  color: var(--accent);
+  animation: eng-blink 1s steps(1) infinite;
+}
+
+@keyframes eng-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.eng-err {
+  font-size: 13px;
+  color: var(--bad);
+}
+
+.eng-note {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.eng-note a {
+  color: #ff7a7a;
+}
+
+.eng-activity-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--display);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  text-transform: uppercase;
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(255, 45, 45, 0.08);
+  border: 1px solid rgba(255, 45, 45, 0.25);
 }
 
-.dot-accent {
+.eng-activity-text {
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-soft);
+  letter-spacing: 0.5px;
+}
+
+.eng-thinking-pulse {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 10px rgba(255, 45, 45, 0.8);
+  animation: eng-pulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
 }
 
-.close-btn {
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  font-size: 24px;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--ink);
+@keyframes eng-pulse {
+  0%, 100% {
+    transform: scale(0.8);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.3);
+    opacity: 1;
   }
 }
 
-.drawer-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 16px;
-  overflow-y: auto;
-}
-
-.eng-tabs {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.eng-tab {
-  flex: 1;
-  padding: 6px 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  color: var(--muted);
+.thread-select {
   font-family: var(--display);
-  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 1px;
-  text-transform: uppercase;
+  font-size: 12px;
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+  max-width: 220px;
+}
+
+.setup-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.setup-search {
+  font-family: var(--body);
+  font-size: 12px;
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 3px 8px;
+  width: 130px;
   transition: all 0.15s ease;
 }
 
-.eng-tab.on {
-  background: rgba(255, 45, 45, 0.15);
+.setup-search:focus {
+  outline: none;
   border-color: rgba(255, 45, 45, 0.4);
-  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
 }
 
-.chats-view {
-  flex: 1;
+.eng-setup {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  max-height: 380px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
-.thread-list {
+.setup-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 180px;
-  overflow-y: auto;
+  gap: 2px;
 }
 
-.thread-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid transparent;
-  cursor: pointer;
-}
-
-.thread-item.on {
-  background: rgba(255, 45, 45, 0.1);
-  border-color: rgba(255, 45, 45, 0.3);
-}
-
-.thread-name {
-  font-size: 13px;
-  color: var(--ink-2);
-}
-
-.thread-meta {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.thread-delete-btn {
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  font-size: 16px;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--bad);
-  }
-}
-
-.chat-output {
-  flex: 1;
-  overflow-y: auto;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  padding: 12px;
-  min-height: 180px;
-}
-
-.chat-input-area {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-textarea {
-  flex: 1;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  color: var(--ink);
-  padding: 8px;
-  font-family: var(--body);
-  font-size: 13px;
-  resize: none;
-}
-
-.send-btn {
-  padding: 0 16px;
-  background: var(--accent);
-  border: none;
-  border-radius: 6px;
-  color: #fff;
+.setup-group-title {
   font-family: var(--display);
   font-weight: 700;
-  letter-spacing: 1px;
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: var(--muted);
   text-transform: uppercase;
+  padding: 2px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 3px;
 }
 
-.send-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.setup-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.setup-item {
+.setup-row {
   display: flex;
   justify-content: space-between;
-  padding: 6px 8px;
-  background: rgba(255, 255, 255, 0.02);
+  align-items: center;
+  padding: 3px 6px;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 12px;
+  transition: background 0.15s ease;
+}
+
+.setup-row:hover {
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .setup-key {
-  color: var(--muted);
+  color: #a8a8a8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 8px;
 }
 
 .setup-val {
-  color: var(--ink);
+  color: #fff;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.empty-setup {
-  text-align: center;
-  color: var(--muted);
-  font-size: 13px;
-  padding: 20px;
+.eng-ask {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.eng-ask input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--body);
+  font-size: 14px;
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.eng-ask input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 1px;
+}
+
+@media (max-width: 900px) {
+  .eng-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

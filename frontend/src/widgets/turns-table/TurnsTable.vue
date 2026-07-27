@@ -1,77 +1,89 @@
 <template>
-  <div class="turns-table-widget">
+  <div class="turns-table-component">
     <div class="turn-head">
       <span>Turn</span>
-      <span class="num">Lap</span>
       <span class="num">Best</span>
       <span class="num">Delta</span>
     </div>
-
-    <div class="turn-rows" v-if="turns && turns.length">
-      <div
-        v-for="t in turns"
-        :key="t.turn_no"
-        class="turn-row"
-        @click="$emit('select-turn', t)"
-      >
-        <span class="turn-name">T{{ t.turn_no }} {{ t.name ? `(${t.name})` : '' }}</span>
-        <span class="num turn-lap">{{ formatDuration(t.duration_s) }}</span>
-        <span class="num turn-best">{{ formatDuration(t.ref_duration_s) }}</span>
-        <span class="num turn-delta" :style="{ color: deltaColor(t.delta_s) }">
-          {{ formatDelta(t.delta_s) }}
+    <div class="turn-rows">
+      <div v-if="!turns || !turns.length" class="placeholder">
+        {{ turnsPlaceholder || 'No turns data for this lap' }}
+      </div>
+      <div v-for="t in turns" :key="t.turn_no" class="turn-row">
+        <span class="turn-name">Turn {{ t.turn_no }}</span>
+        <span class="turn-best num">{{ t.best == null ? '—' : fmtNum(t.best) }}</span>
+        <span
+          class="turn-delta num"
+          :style="{ color: (t.delta_s ?? 0) > 0 ? 'var(--bad)' : 'var(--good)' }"
+        >
+          {{ fmtDelta(t.delta_s) }}
         </span>
       </div>
     </div>
-    <div v-else class="empty-turns">
-      No turn analysis data available for this lap.
+    <div class="tiles">
+      <div class="tile">
+        <div class="tile-value">{{ consistency }}</div>
+        <div class="tile-label">Consistency</div>
+      </div>
+      <div class="tile">
+        <div class="tile-value">{{ topSpeed }}</div>
+        <div class="tile-label">Top km/h</div>
+      </div>
+      <div class="tile">
+        <div class="tile-value good">{{ idealGain }}</div>
+        <div class="tile-label">Ideal gain</div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { formatDelta } from '@/shared/lib/formatters'
-
-export interface TurnRow {
+export interface TurnData {
   turn_no: number
-  name?: string
-  duration_s?: number
-  ref_duration_s?: number
-  delta_s?: number
+  best?: number | null
+  delta_s?: number | null
   [key: string]: any
 }
 
-defineProps<{
-  turns?: TurnRow[]
-}>()
+withDefaults(
+  defineProps<{
+    turns?: TurnData[]
+    turnsPlaceholder?: string
+    consistency?: string
+    topSpeed?: string
+    idealGain?: string
+  }>(),
+  {
+    turns: () => [],
+    turnsPlaceholder: 'No turns data for this lap',
+    consistency: '—',
+    topSpeed: '—',
+    idealGain: '—',
+  }
+)
 
-defineEmits<{
-  (e: 'select-turn', turn: TurnRow): void
-}>()
-
-function formatDuration(s?: number): string {
-  if (s == null || isNaN(s)) return '—'
-  return s.toFixed(3) + 's'
+function fmtNum(v?: number | null): string {
+  if (v == null || !isFinite(v)) return '—'
+  return v.toFixed(3)
 }
 
-function deltaColor(d?: number): string {
-  if (d == null) return 'var(--ink-dim)'
-  if (d > 0.01) return 'var(--bad)'
-  if (d < -0.01) return 'var(--good)'
-  return 'var(--ink)'
+function fmtDelta(d?: number | null): string {
+  if (d == null || !isFinite(d)) return '—'
+  return `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}s`
 }
 </script>
 
 <style scoped>
-.turns-table-widget {
+.turns-table-component {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  min-width: 0;
 }
 
 .turn-head,
 .turn-row {
   display: grid;
-  grid-template-columns: 1fr 68px 68px 75px;
+  grid-template-columns: 1fr auto auto;
   gap: 8px 12px;
   align-items: center;
 }
@@ -93,13 +105,7 @@ function deltaColor(d?: number): string {
 .turn-row {
   padding: 9px 8px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.02);
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.turn-row:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, .02);
 }
 
 .turn-name {
@@ -110,11 +116,6 @@ function deltaColor(d?: number): string {
 .num {
   font-variant-numeric: tabular-nums;
   text-align: right;
-}
-
-.turn-lap {
-  font-size: 14px;
-  color: var(--ink-2);
 }
 
 .turn-best {
@@ -128,10 +129,43 @@ function deltaColor(d?: number): string {
   font-size: 15px;
 }
 
-.empty-turns {
-  padding: 16px;
+.tiles {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.tile {
+  flex: 1;
   text-align: center;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .025);
+  border: 1px solid rgba(255, 255, 255, .06);
+}
+
+.tile-value {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 24px;
+  color: var(--ink);
+}
+
+.tile-value.good {
+  color: var(--good);
+}
+
+.tile-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+.placeholder {
   font-size: 13px;
   color: var(--muted);
+  padding: 8px 0;
 }
 </style>

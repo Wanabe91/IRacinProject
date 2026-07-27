@@ -1,56 +1,93 @@
 <template>
-  <div class="telemetry-chart-widget">
-    <div class="trace-head">
-      <span class="lead">Trace Analysis</span>
-      <div class="key">
-        <span class="key-line"></span> Current Lap Speed
+  <div class="traces">
+    <div>
+      <div class="trace-head">
+        <span class="lead">Speed (km/h)</span>
+        <span class="key"><span class="key-line"></span>This lap</span>
+        <span class="key"><span class="key-dash"></span>{{ refLabel }}</span>
       </div>
-      <div class="key" v-if="refTrace">
-        <span class="key-dash"></span> Best Ref Speed
-      </div>
-      <div class="key">
-        <span class="key-swatch" style="background: #8fd89a"></span> Throttle
-      </div>
-      <div class="key">
-        <span class="key-swatch" style="background: #ff6b6b"></span> Brake
-      </div>
+      <svg class="chart" viewBox="0 0 1000 150" height="150" preserveAspectRatio="none">
+        <line
+          v-for="g in [0.25, 0.5, 0.75]"
+          :key="g"
+          x1="0"
+          :y1="150 * g"
+          x2="1000"
+          :y2="150 * g"
+          stroke="rgba(255,255,255,.05)"
+          stroke-width="1"
+        />
+        <path
+          v-if="speedRefPath"
+          :d="speedRefPath"
+          fill="none"
+          stroke="#8fd89a"
+          stroke-width="1.5"
+          stroke-dasharray="5 5"
+          opacity=".8"
+          vector-effect="non-scaling-stroke"
+        />
+        <path
+          v-if="speedPath"
+          :d="speedPath"
+          fill="none"
+          stroke="#f2f2f2"
+          stroke-width="2"
+          vector-effect="non-scaling-stroke"
+        />
+      </svg>
     </div>
 
-    <!-- Speed Chart -->
-    <svg class="chart" viewBox="0 0 800 160" aria-label="Speed trace">
-      <defs>
-        <linearGradient id="speedGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.2" />
-          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0" />
-        </linearGradient>
-      </defs>
-      <!-- Grid -->
-      <line x1="0" y1="40" x2="800" y2="40" stroke="rgba(255,255,255,.05)" />
-      <line x1="0" y1="80" x2="800" y2="80" stroke="rgba(255,255,255,.05)" />
-      <line x1="0" y1="120" x2="800" y2="120" stroke="rgba(255,255,255,.05)" />
-
-      <!-- Ref Speed Path (Dashed) -->
-      <path v-if="refSpeedPath" :d="refSpeedPath" fill="none" stroke="#8fd89a" stroke-width="1.5" stroke-dasharray="4,4" opacity="0.75" />
-
-      <!-- Current Speed Fill & Path -->
-      <path v-if="speedFillPath" :d="speedFillPath" fill="url(#speedGrad)" />
-      <path v-if="speedPath" :d="speedPath" fill="none" stroke="#f2f2f2" stroke-width="2" />
-    </svg>
-
-    <!-- Pedals Chart (Throttle & Brake) -->
-    <div class="trace-head" style="margin-top: 12px">
-      <span class="lead">Inputs</span>
+    <div>
+      <div class="trace-head">
+        <span class="key"><span class="key-swatch" style="background: #8fd89a"></span>Throttle</span>
+        <span class="key"><span class="key-swatch" style="background: #ff6b6b"></span>Brake</span>
+      </div>
+      <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
+        <path
+          v-if="throttlePath"
+          :d="throttlePath"
+          fill="rgba(143,216,154,.22)"
+          stroke="#8fd89a"
+          stroke-width="1.5"
+          vector-effect="non-scaling-stroke"
+        />
+        <path
+          v-if="brakePath"
+          :d="brakePath"
+          fill="rgba(255,107,107,.22)"
+          stroke="#ff6b6b"
+          stroke-width="1.5"
+          vector-effect="non-scaling-stroke"
+        />
+      </svg>
     </div>
-    <svg class="chart" viewBox="0 0 800 100" aria-label="Pedal trace">
-      <!-- Grid -->
-      <line x1="0" y1="50" x2="800" y2="50" stroke="rgba(255,255,255,.05)" />
 
-      <!-- Throttle (Green) -->
-      <path v-if="throttlePath" :d="throttlePath" fill="none" stroke="#8fd89a" stroke-width="2" />
-
-      <!-- Brake (Red) -->
-      <path v-if="brakePath" :d="brakePath" fill="none" stroke="#ff6b6b" stroke-width="2" />
-    </svg>
+    <div>
+      <div class="trace-head">
+        <span class="lead">Delta to reference (s)</span>
+        <span>{{ deltaScale }}</span>
+      </div>
+      <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
+        <line
+          v-if="deltaPath"
+          x1="0"
+          y1="55"
+          x2="1000"
+          y2="55"
+          stroke="rgba(255,255,255,.18)"
+          stroke-width="1"
+        />
+        <path
+          v-if="deltaPath"
+          :d="deltaPath"
+          fill="none"
+          stroke="#ff6b6b"
+          stroke-width="1.8"
+          vector-effect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
   </div>
 </template>
 
@@ -58,14 +95,25 @@
 import { computed } from 'vue'
 import type { TraceData } from '@/entities/lap/model/lapStore'
 
-const props = defineProps<{
-  trace: TraceData | null
-  refTrace: TraceData | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    trace: TraceData | null
+    refTrace?: TraceData | null
+    refLabel?: string
+    deltaPath?: string
+    deltaScale?: string
+  }>(),
+  {
+    refTrace: null,
+    refLabel: 'Reference',
+    deltaPath: '',
+    deltaScale: '±0.5s',
+  }
+)
 
-const W = 800
-const H_SPEED = 160
-const H_PEDALS = 100
+const W = 1000
+const H_SPEED = 150
+const H_PEDALS = 110
 
 const speedPath = computed(() => {
   if (!props.trace || !props.trace.channels?.Speed) return ''
@@ -82,12 +130,7 @@ const speedPath = computed(() => {
     .join(' ')
 })
 
-const speedFillPath = computed(() => {
-  if (!speedPath.value) return ''
-  return `${speedPath.value} L${W},${H_SPEED} L0,${H_SPEED} Z`
-})
-
-const refSpeedPath = computed(() => {
+const speedRefPath = computed(() => {
   if (!props.refTrace || !props.refTrace.channels?.Speed) return ''
   const speeds = props.refTrace.channels.Speed
   const pct = props.refTrace.distance_pct || speeds.map((_, i) => i / (speeds.length - 1))
@@ -107,13 +150,12 @@ const throttlePath = computed(() => {
   const th = props.trace.channels.Throttle
   const pct = props.trace.distance_pct || th.map((_, i) => i / (th.length - 1))
 
-  return th
-    .map((v, i) => {
-      const x = (pct[i] * W).toFixed(1)
-      const y = (H_PEDALS - (v / 100) * (H_PEDALS - 10) - 5).toFixed(1)
-      return `${i === 0 ? 'M' : 'L'}${x},${y}`
-    })
-    .join(' ')
+  const pts = th.map((v, i) => {
+    const x = (pct[i] * W).toFixed(1)
+    const y = (H_PEDALS - (v / 100) * (H_PEDALS - 10) - 5).toFixed(1)
+    return `${i === 0 ? 'M' : 'L'}${x},${y}`
+  })
+  return `${pts.join(' ')} L${W},${H_PEDALS} L0,${H_PEDALS} Z`
 })
 
 const brakePath = computed(() => {
@@ -121,21 +163,20 @@ const brakePath = computed(() => {
   const br = props.trace.channels.Brake
   const pct = props.trace.distance_pct || br.map((_, i) => i / (br.length - 1))
 
-  return br
-    .map((v, i) => {
-      const x = (pct[i] * W).toFixed(1)
-      const y = (H_PEDALS - (v / 100) * (H_PEDALS - 10) - 5).toFixed(1)
-      return `${i === 0 ? 'M' : 'L'}${x},${y}`
-    })
-    .join(' ')
+  const pts = br.map((v, i) => {
+    const x = (pct[i] * W).toFixed(1)
+    const y = (H_PEDALS - (v / 100) * (H_PEDALS - 10) - 5).toFixed(1)
+    return `${i === 0 ? 'M' : 'L'}${x},${y}`
+  })
+  return `${pts.join(' ')} L${W},${H_PEDALS} L0,${H_PEDALS} Z`
 })
 </script>
 
 <style scoped>
-.telemetry-chart-widget {
+.traces {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
 }
 
 .trace-head {
@@ -143,6 +184,7 @@ const brakePath = computed(() => {
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
+  margin-bottom: 4px;
   font-size: 11px;
   letter-spacing: 1px;
   color: var(--muted);
@@ -163,17 +205,20 @@ const brakePath = computed(() => {
   width: 14px;
   height: 2px;
   background: var(--ink);
+  display: inline-block;
 }
 
 .key-dash {
   width: 14px;
   height: 0;
   border-top: 2px dashed var(--good);
+  display: inline-block;
 }
 
 .key-swatch {
   width: 12px;
   height: 8px;
+  display: inline-block;
   border-radius: 2px;
 }
 
