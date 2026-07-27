@@ -548,7 +548,9 @@ export type EngineerEvent =
 локально для изучения API, потом удалён (`uv remove`). `pyproject.toml` и
 `uv.lock` чисты от Node-зависимостей.
 
-### Этап 3 — Типизированный api-слой во фронте
+### Этап 3 — Типизированный api-слой во фронте ✅
+
+**Статус:** выполнен в ветке `New-web-and_garage_api` (коммит `9f6ff89`).
 
 **Цель:** `web/app/*.js` импортирует типы из `api-types.d.ts`, `// @ts-check`
 включён, TS LSP в редакторе ловит расхождения.
@@ -612,6 +614,58 @@ export type EngineerEvent =
   тайпается как `SessionRow[]`.
 - Все страницы работают в браузере (ручная проверка `/`, `/main`, `/analysis`,
   `/live`, `/settings`, `/profile`). `main.html` не трогается — там нет JS.
+
+**Фактический результат (коммит `9f6ff89`):**
+
+- **Механика загрузки — Вариант B** (`window.api` + `defer`), не A
+  (ES-модули). Решение оркестратора: Вариант A требовал бы
+  `vue.esm-browser.js` (нет в репо, ~110 КБ качать) и перевода 5 HTML на
+  `<script type="module">` — высокий риск регрессии механики загрузки.
+  Вариант B — `api.js` подключается ДО `<page>.js` через тот же
+  `<script defer>`, открывает `window.api`. Порядок `defer` сохранён:
+  `vue.global.prod.js` → `api.js` → `<page>.js`. Новых файлов Vue нет,
+  npm/Node не появились, `main.html` не тронут.
+- **`web/app/api.js`** (~540 строк, новый): `// @ts-check` + 32
+  `@typedef {import('/static/api-types').X}` (28 Response-интерфейсов +
+  `EngineerEvent`/`LiveFrame` для страниц + 6 локальных JSDoc-типов
+  входных тел). Базовые хелперы (`class ApiError`, `get`/`post`/`put`/
+  `patch`/`del`/`send`/`optional`) перенесены из `analysis.js`. **29
+  типизированных обёрток** (`getSessions -> SessionRow[]`,
+  `getLapDetail -> LapDetailResponse`, `getProfile -> ProfileResponse`,
+  и т.д.) + **7 обёрток-задел** под UI, которого ещё нет (`getTurns`,
+  `editTurn`, `listTurnNotes`, `addTurnNote`, `deleteTurnNote`,
+  `getCatalogCars`, `getCatalogTracks`). `window.api = {...}` экспорт.
+  SSE-кадры НЕ в `api.js` — стримы через `fetch + ReadableStream`,
+  остаются в страницах.
+- **Страницы (5 файлов):**
+  - `analysis.js` — локальные `ApiError`/`get`/`post`/`optional` удалены
+    (~37 строк), заменены на `api.*` через деструктуризацию; SSE-логика
+    `streamEngineer` и `requestId`-защита (`lapSeq`/`idealSeq`/`engSeq`)
+    сохранены полностью; колбэк `applyFrame` типизирован `EngineerEvent`.
+  - `profile.js` — собственный `get()` удалён, унифицирован под `ApiError`.
+  - `settings.js` — `fetchJson()` удалён, 11 вызовов → `api.*`.
+  - `login.js` — прямой `fetch('/api/auth/login')` → `api.login(...)`.
+  - `live.js` — `fetch('/api/live/status')` → `api.getLiveStatus()`;
+    SSE `/api/live/stream` не тронут; `applyFrame` типизирован `LiveFrame`.
+  - во всех 6 JS-файлах `// @ts-check` в первой строке.
+- **5 HTML-страниц**: добавлен `<script src="/static/app/api.js" defer>`
+  между `vue.global.prod.js` и `<page>.js`. `main.html` не тронут.
+- **`tsconfig.json`** (корень, новый): `allowJs`/`checkJs`/`strict`/
+  `noEmit`, `paths /static/* -> ./web/*` для резолва
+  `import('/static/api-types')` к `web/api-types.d.ts`,
+  `moduleResolution: "bundler"`. Включает `web/app/**`, исключает
+  `web/vendor` и `web/fonts`.
+- **`tests/test_api.py`**: `test_analysis_page_does_not_use_python_only_names`
+  расширен — теперь проверяет и `analysis.html`, и `analysis.js`.
+  `DEFAULT_QUESTION` не встречается ни в одном; `default_question`
+  (camelCase поле из ответа `/api/ai/status`) — легитимно.
+- pytest: **409 passed, 8 skipped**. `test_codegen` (снапшот `.d.ts`),
+  `test_webdata_api` (кэш/гейт/страницы), `test_api` (расширенный
+  `DEFAULT_QUESTION`) — все зелёные.
+- **Ручная проверка в редакторе с TS LSP** (открыл `analysis.js` в
+  VSCode/WebStorm, `getSessions()` тайпается как `SessionRow[]`) —
+  оставлена пользователю; статически все компоненты на месте (`tsconfig`
+  с `paths`, `api.js` с `@typedef`, `api-types.d.ts` закоммичен).
 
 ### Этап 4 — `pyright` в CI
 
