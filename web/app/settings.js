@@ -1,13 +1,24 @@
+// @ts-check
 // Бутстрап settings.html. Вынесен из инлайн-<script>, чтобы Vue мог грузиться с
 // `defer` параллельно с разбором HTML (см. login.js — там же обоснование).
-const { createApp, ref, reactive, onMounted } = Vue;
+//
+// HTTP-обёртки живут в `web/app/api.js` (подключается до этого файла), открывают
+// `window.api`. Локальный `fetchJson()` удалён — используется типизированный слой.
 
-async function fetchJson(url, options) {
-  const response = await fetch(url, options);
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.detail ?? response.statusText);
-  return body;
-}
+/**
+ * @typedef {import('/static/api-types').SettingsResponse} SettingsResponse
+ * @typedef {import('/static/api-types').AuthStatusResponse} AuthStatusResponse
+ * @typedef {import('/static/api-types').SyncResponse} SyncResponse
+ * @typedef {import('/static/api-types').OkResponse} OkResponse
+ * @typedef {import('/static/api-types').PathValidationResponse} PathValidationResponse
+ * @typedef {import('/static/api-types').ProviderSaveResponse} ProviderSaveResponse
+ * @typedef {import('/static/api-types').ProviderTestResponse} ProviderTestResponse
+ * @typedef {import('/static/api-types').ProviderKeyDeleteResponse} ProviderKeyDeleteResponse
+ * @typedef {import('/static/api-types').AppSettingsSaveResponse} AppSettingsSaveResponse
+ */
+
+const { createApp, ref, reactive, onMounted } = Vue;
+const api = window.api;
 
 createApp({
   setup() {
@@ -36,7 +47,7 @@ createApp({
 
     async function loadAuth() {
       try {
-        Object.assign(auth, await fetchJson("/api/auth/status"));
+        Object.assign(auth, await api.getAuthStatus());
       } catch (err) {
         // статус иРейсинга не блокирует остальную страницу настроек
       }
@@ -46,7 +57,7 @@ createApp({
       syncing.value = true;
       syncMsg.value = "";
       try {
-        const body = await fetchJson("/api/auth/sync", { method: "POST" });
+        const body = await api.authSync();
         syncMsg.value = `машин ${body.cars}, трасс ${body.tracks}`;
       } catch (err) {
         syncMsg.value = err.message;
@@ -57,13 +68,13 @@ createApp({
     }
 
     async function doLogout() {
-      await fetchJson("/api/auth/logout", { method: "POST" });
+      await api.logout();
       window.location.href = "/";
     }
 
     async function loadSettings() {
       try {
-        const data = await fetchJson("/api/settings");
+        const data = await api.getSettings();
         Object.assign(provider, data.provider);
         Object.assign(app, data.app);
         Object.assign(telemetry_valid, data.telemetry_valid);
@@ -77,8 +88,7 @@ createApp({
     async function checkTelemetry() {
       const path = app.telemetry_dir || telemetryDefault.value;
       try {
-        Object.assign(telemetry_valid, await fetchJson(
-          "/api/settings/validate?path=" + encodeURIComponent(path)));
+        Object.assign(telemetry_valid, await api.validatePath(path));
       } catch (err) {
         Object.assign(telemetry_valid, { exists: false, ibt_count: 0 });
       }
@@ -90,24 +100,16 @@ createApp({
       busy.value = true;
       try {
         const [prov] = await Promise.all([
-          fetchJson("/api/settings/provider", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              kind: provider.kind, model: provider.model,
-              api_key: provider.api_key || null, base_url: provider.base_url,
-              max_tool_rounds: provider.max_tool_rounds,
-            }),
+          api.saveProvider({
+            kind: provider.kind, model: provider.model,
+            api_key: provider.api_key || null, base_url: provider.base_url,
+            max_tool_rounds: provider.max_tool_rounds,
           }),
-          fetchJson("/api/settings/app", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              telemetry_dir: app.telemetry_dir, setups_dir: app.setups_dir,
-              iracing_install: app.iracing_install,
-              default_ideal_scope: app.default_ideal_scope,
-              auto_analyse: app.auto_analyse,
-            }),
+          api.saveAppSettings({
+            telemetry_dir: app.telemetry_dir, setups_dir: app.setups_dir,
+            iracing_install: app.iracing_install,
+            default_ideal_scope: app.default_ideal_scope,
+            auto_analyse: app.auto_analyse,
           }),
         ]);
         provider.key_present = prov.key_present;
@@ -127,13 +129,9 @@ createApp({
       testStatus.value = "testing";
       testError.value = "";
       try {
-        const result = await fetchJson("/api/settings/provider/test", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: provider.kind, model: provider.model,
-            api_key: provider.api_key || null, base_url: provider.base_url,
-          }),
+        const result = await api.testProvider({
+          kind: provider.kind, model: provider.model,
+          api_key: provider.api_key || null, base_url: provider.base_url,
         });
         testStatus.value = result.ok ? "ok" : "bad";
         testError.value = result.ok ? "" : (result.error || "Provider test failed");
@@ -145,9 +143,7 @@ createApp({
 
     async function clearKey() {
       try {
-        await fetchJson("/api/settings/provider/key?kind=" + encodeURIComponent(provider.kind), {
-          method: "DELETE",
-        });
+        await api.deleteProviderKey(provider.kind);
         provider.key_present = false;
       } catch (err) {
         loadError.value = "Clear failed: " + err.message;

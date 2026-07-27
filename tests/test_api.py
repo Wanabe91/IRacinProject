@@ -213,16 +213,21 @@ def test_ai_status_exposes_default_question():
 
 
 def test_analysis_page_does_not_use_python_only_names():
-    """Разметка не должна ссылаться на питоновские константы.
+    """Разметка и JS не должны ссылаться на питоновские константы.
 
     `DEFAULT_QUESTION` — имя из `ai/engineer.py`; в браузере его нет, и обращение
     к нему валит `loadThread` с `ReferenceError`. Ошибка ловится общим `catch`
     и выглядит как «не удалось загрузить чат», то есть как сбой сети, а не как
-    опечатка в скрипте.
+    опечатка в скрипте. Инвариант распространяется и на вынесенный
+    `web/app/analysis.js`: после Этапа 3 плана web-typesafety-no-nextjs логика
+    живёт там, а не в инлайн-`<script>`.
     """
     from pathlib import Path
 
-    page = (Path(__file__).resolve().parents[1] / "web" / "analysis.html").read_text("utf-8")
+    web = Path(__file__).resolve().parents[1] / "web"
+    page = (web / "analysis.html").read_text("utf-8")
+    script = (web / "app" / "analysis.js").read_text("utf-8")
     assert "DEFAULT_QUESTION" not in page
+    assert "DEFAULT_QUESTION" not in script
 
 

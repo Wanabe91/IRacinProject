@@ -1,8 +1,13 @@
+// @ts-check
 // Бутстрап login.html. Вынесен из инлайн-<script>, чтобы Vue мог грузиться с
 // `defer` параллельно с разбором HTML: оба тега (`vue.global.prod.js` и этот)
 // идут с `defer`, выполняются в порядке объявления, после построения DOM —
 // значит, глобальный `Vue` уже определён к моменту запуска этого файла.
+//
+// HTTP-обёртки живут в `web/app/api.js` (подключается до этого файла).
+
 const { createApp } = Vue;
+const api = window.api;
 
 // Куда уводить после входа. По умолчанию — на развилку; `?next=` приводит
 // туда, откуда пилота развернул гейт (`/profile`). Берём только внутренний
@@ -24,19 +29,10 @@ createApp({
       this.busy = true;
       this.error = '';
       try {
-        const r = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: this.email, password: this.password,
-            client_id: this.clientId, client_secret: this.clientSecret,
-          }),
-        });
-        if (r.ok) { window.location.href = safeNext(); return; }
-        const body = await r.json().catch(() => ({}));
-        this.error = body.detail || 'Вход не удался';
+        await api.login(this.email, this.password, this.clientId, this.clientSecret);
+        window.location.href = safeNext();
       } catch (e) {
-        this.error = String(e);
+        this.error = e instanceof api.ApiError ? e.message : String(e);
       } finally {
         this.busy = false;
       }

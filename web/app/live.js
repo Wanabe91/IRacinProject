@@ -1,6 +1,18 @@
+// @ts-check
 // Бутстрап live.html. Вынесен из инлайн-<script>, чтобы Vue мог грузиться с
 // `defer` параллельно с разбором HTML (см. login.js — там же обоснование).
+//
+// HTTP-обёртки живут в `web/app/api.js` (подключается до этого файла).
+// SSE-стрим `/api/live/stream` остаётся здесь: он через `fetch + ReadableStream`,
+// не через обёртки api.js.
+
+/**
+ * @typedef {import('/static/api-types').LiveFrame} LiveFrame
+ * @typedef {import('/static/api-types').LiveStatusResponse} LiveStatusResponse
+ */
+
 const { createApp } = Vue;
+const api = window.api;
 
 const EVENT_LABELS = {
   lap_completed: 'Круг закрыт',
@@ -179,14 +191,16 @@ createApp({
 
     async checkStatus() {
       try {
-        const r = await fetch('/api/live/status');
-        if (!r.ok) return;                       // тело ошибки FastAPI — тоже JSON
-        const b = await r.json();
+        const b = await api.getLiveStatus();
         this.connected = b.connected;
         this.phase = b.phase;
       } catch (e) { /* статус необязателен: поток поднимет связь сам */ }
     },
 
+    /**
+     * Одна нагрузка кадра SSE в состояние панели.
+     * @param {LiveFrame} f
+     */
     applyFrame(f) {
       if (f.type === 'telemetry') {
         this._ticks += 1;

@@ -1,42 +1,30 @@
+// @ts-check
 // Бутстрап analysis.html. Вынесен из инлайн-<script>, чтобы Vue мог грузиться с
 // `defer` параллельно с разбором HTML (см. login.js — там же обоснование).
+//
+// HTTP-обёртки (`get`/`post`/`optional`/`ApiError`) живут в `web/app/api.js`,
+// который подключается ДО этого файла через `<script defer>`, и открывают
+// `window.api`. Локальные дубликаты удалены — используется типизированный слой.
+
+/**
+ * @typedef {import('/static/api-types').EngineerEvent} EngineerEvent
+ * @typedef {import('/static/api-types').SessionRow} SessionRow
+ * @typedef {import('/static/api-types').LapRow} LapRow
+ * @typedef {import('/static/api-types').LapDetailResponse} LapDetailResponse
+ * @typedef {import('/static/api-types').CompareResponse} CompareResponse
+ * @typedef {import('/static/api-types').LapTraceResponse} LapTraceResponse
+ * @typedef {import('/static/api-types').IdealLapResponse} IdealLapResponse
+ * @typedef {import('/static/api-types').AiStatusResponse} AiStatusResponse
+ * @typedef {import('/static/api-types').SetupResponse} SetupResponse
+ * @typedef {import('/static/api-types').ThreadRow} ThreadRow
+ * @typedef {import('/static/api-types').ThreadDetailResponse} ThreadDetailResponse
+ * @typedef {import('/static/api-types').AuthStatusResponse} AuthStatusResponse
+ * @typedef {import('/static/api-types').ImportResponse} ImportResponse
+ */
+
 const { createApp, ref, computed, watch, onMounted } = Vue;
-
-class ApiError extends Error {
-  constructor(status, detail) {
-    super(detail);
-    this.status = status;
-  }
-}
-
-// Проверять response.ok обязательно: у ошибки FastAPI тело — тоже JSON
-// ({"detail": …}), и без проверки оно уезжает дальше как данные. Именно так
-// расхождение схемы базы однажды доехало до экрана в виде «нет эталона».
-async function get(url) {
-  const response = await fetch(url);
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, body?.detail ?? response.statusText);
-  return body;
-}
-
-async function post(url, data) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: data ? JSON.stringify(data) : undefined,
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, body?.detail ?? response.statusText);
-  return body;
-}
-
-// 404 — данных законно нет (нет эталона, нет чистых кругов для идеала). Всё
-// остальное — поломка, и показывать её как пустоту нельзя.
-const optional = (request) =>
-  request.catch((error) => {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
-  });
+const api = window.api;
+const { optional, ApiError } = api;
 
 createApp({
   setup() {
@@ -101,7 +89,7 @@ createApp({
 
     async function reloadSessions() {
       const currentId = sessionId.value;
-      sessions.value = (await get("/api/sessions")) || [];
+      sessions.value = (await api.getSessions()) || [];
       if (sessions.value.length) {
         if (!sessions.value.some((s) => s.id === currentId)) {
           sessionId.value = sessions.value[0].id;
@@ -116,7 +104,7 @@ createApp({
       importing.value = true;
       importStatus.value = "";
       try {
-        const res = await post("/api/import");
+        const res = await api.importTelemetry();
         await reloadSessions();
         if (res.imported_files > 0) {
           importStatus.value = `Импортировано: ${res.imported_files} (кругов: ${res.laps_imported})`;
@@ -140,7 +128,7 @@ createApp({
       // всплыть через unhandledrejection в error-баннер, иначе недоступность
       // необязательного онлайн-обогащения выглядела бы как поломка страницы.
       try {
-        authStatus.value = await get("/api/auth/status");
+        authStatus.value = await api.getAuthStatus();
       } catch (e) {
         authStatus.value = { authenticated: false, online: false };
       }
@@ -150,7 +138,7 @@ createApp({
 
     watch(sessionId, async (id) => {
       if (id == null) return;
-      laps.value = (await get(`/api/sessions/${id}/laps`)) || [];
+      laps.value = (await api.getSessionLaps(id)) || [];
       lapId.value = laps.value.length ? laps.value[0].id : null;
     });
 
@@ -161,9 +149,9 @@ createApp({
       if (id == null) return;
 
       const [d, c, t] = await Promise.all([
-        get(`/api/laps/${id}`),
-        optional(get(`/api/compare?lap=${id}`)),
-        get(`/api/laps/${id}/trace?channels=Speed,Throttle,Brake`),
+        api.getLapDetail(id),
+        optional(api.getCompare(id)),
+        api.getLapTrace(id, "Speed,Throttle,Brake"),
       ]);
       if (seq !== lapSeq) return;
       detail.value = d;
@@ -172,7 +160,7 @@ createApp({
       trackMap.value = d.track_map;
 
       if (c) {
-        const r = await get(`/api/laps/${c.reference_lap_id}/trace?channels=Speed`);
+        const r = await api.getLapTrace(c.reference_lap_id, "Speed");
         if (seq === lapSeq) refTrace.value = r;
       }
     });
@@ -181,7 +169,7 @@ createApp({
       const seq = ++idealSeq;
       ideal.value = null;
       if (id == null) return;
-      const result = await optional(get(`/api/laps/${id}/ideal?scope=${scope}`));
+      const result = await optional(api.getIdealLap(id, scope));
       if (seq === idealSeq) ideal.value = result;
     });
 
@@ -216,8 +204,8 @@ createApp({
       loadingThread.value = true;
       try {
         const [status, setupResp] = await Promise.all([
-          get("/api/ai/status"),
-          get(`/api/sessions/${id}/setup`),
+          api.getAiStatus(),
+          api.getSessionSetup(id),
         ]);
         aiStatus.value = status;
         setup.value = setupResp.setup || [];
@@ -225,9 +213,9 @@ createApp({
         const s = session.value;
         let threads = [];
         if (s && s.track_id && s.car_id) {
-          threads = (await optional(get(`/api/tracks/${s.track_id}/cars/${s.car_id}/threads`))) || [];
+          threads = (await optional(api.getTrackCarThreads(s.track_id, s.car_id))) || [];
         } else {
-          threads = (await optional(get(`/api/sessions/${id}/threads`))) || [];
+          threads = (await optional(api.getSessionThreads(id))) || [];
         }
         trackThreads.value = threads;
 
@@ -250,7 +238,7 @@ createApp({
       if (!tid) return;
       loadingThread.value = true;
       try {
-        const data = await get(`/api/threads/${tid}`);
+        const data = await api.getThread(tid);
         threadId.value = tid;
         selectedThreadId.value = tid;
 
@@ -321,7 +309,8 @@ createApp({
       if (engineerOpen.value) loadEngineerContext();
     });
 
-    /** Одна нагрузка кадра SSE в состояние панели. */
+    /** Одна нагрузка кадра SSE в состояние панели.
+     * @param {EngineerEvent} evt */
     function applyFrame(evt) {
       if (evt.type === "text") {
         engineerText.value += evt.text;

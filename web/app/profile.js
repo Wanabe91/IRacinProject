@@ -1,13 +1,16 @@
+// @ts-check
 // Бутстрап profile.html. Вынесен из инлайн-<script>, чтобы Vue мог грузиться с
 // `defer` параллельно с разбором HTML (см. login.js — там же обоснование).
-const { createApp, ref, reactive, computed, onMounted } = Vue;
+//
+// HTTP-обёртки живут в `web/app/api.js` (подключается до этого файла), открывают
+// `window.api`. Локальный `get()` удалён — используется типизированный слой.
 
-async function get(url) {
-  const response = await fetch(url);
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.detail ?? response.statusText);
-  return body;
-}
+/**
+ * @typedef {import('/static/api-types').ProfileResponse} ProfileResponse
+ */
+
+const { createApp, ref, reactive, computed, onMounted } = Vue;
+const api = window.api;
 
 createApp({
   setup() {
@@ -65,7 +68,7 @@ createApp({
 
     onMounted(async () => {
       try {
-        const data = await get("/api/profile");
+        const data = await api.getProfile();
         Object.assign(driver, data.driver);
         favorites.track = data.favorites.track;
         favorites.car = data.favorites.car;
