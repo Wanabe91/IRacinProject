@@ -224,6 +224,22 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_gen_types(args: argparse.Namespace) -> int:
+    """Перегенерировать `web/api-types.d.ts` из pydantic Response-моделей.
+
+    Этап 2 плана web-typesafety. Самописный рендерер `iracing_coach.codegen`
+    обходит `api_models` (без внешних CLI типа `json2ts` — uv-only инвариант),
+    рендерит `.d.ts` и пишет по умолчанию в `web/api-types.d.ts`. Файл
+    коммитится; расхождение с тестом `tests/test_codegen.py` без перегенерации
+    падает.
+    """
+    from .codegen import DEFAULT_OUTPUT, generate
+
+    out = generate(Path(args.output) if args.output else DEFAULT_OUTPUT)
+    print(f"типы обновлены: {out}")
+    return 0
+
+
 def _refresh_expiry_line(settings: app_settings.AppSettings) -> str | None:
     """Строка-предупреждение о сроке жизни refresh-токена iRacing, если он известен.
 
@@ -326,6 +342,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     syncer = sub.add_parser("sync", help="синхронизировать онлайн-кэш iRacing (нужна учётка)")
     syncer.set_defaults(func=cmd_sync)
+
+    gen = sub.add_parser(
+        "gen-types",
+        help="перегенерировать web/api-types.d.ts из pydantic Response-моделей",
+    )
+    gen.add_argument(
+        "--output", default=None,
+        help="путь к .d.ts (по умолчанию web/api-types.d.ts рядом с репозиторием)",
+    )
+    gen.set_defaults(func=cmd_gen_types)
 
     eng = sub.add_parser("engineer", help="разбор сессии инженером по сетапу (нужен ai.toml)")
     eng.add_argument("session_id", type=int, help="id сессии (см. дашборд или базу)")
