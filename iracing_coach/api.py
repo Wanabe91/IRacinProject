@@ -52,6 +52,7 @@ from .api_models import (
     OkResponse, AuthStatusResponse,
     # Этап 1 Garage61 — авторизация
     Garage61AuthorizeResponse, Garage61StatusResponse,
+    Garage61CredentialsResponse,
 )
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -74,7 +75,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.error("схема базы %s непригодна: %s", db.DEFAULT_DB_PATH, exc)
     finally:
         conn.close()
-    yield
+    sync_task = asyncio.create_task(_periodic_sync())
+    try:
+        yield
+    finally:
+        sync_task.cancel()
+        try:
+            await sync_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="iRacing Coach", docs_url="/api/docs", lifespan=_lifespan)
@@ -135,6 +144,27 @@ def _background_sync() -> None:
         webdata_sync.sync(live)
     except Exception:  # noqa: BLE001 — фоновый sync не должен ничего ронять
         log.exception("фоновая синхронизация после входа не удалась")
+
+
+#: Интервал периодической синхронизации кэша iRacing (сек). 60 — по запросу:
+#: профиль (недавние гонки, iRating) не должен устаревать без ручных действий.
+#: ВНИМАНИЕ: полный sync — ~8 вызовов iRacing за цикл, и каталог машин/трасс
+#: (почти статичный) перечитывается и перезаписывается каждый тик. При лимитах
+#: API увеличь интервал или сузь таймер до профиля (каталог — на входе/вручную).
+_SYNC_INTERVAL_S = 60.0
+
+
+async def _periodic_sync() -> None:
+    """Периодическая синхронизация кэша iRacing по таймеру.
+
+    Запускает полный `_background_sync` каждые `_SYNC_INTERVAL_S` сек. Нет
+    учётки или сеть легла — `_background_sync` сам пропустит цикл и ничего не
+    роняет. Выполняется в отдельном потоке (`asyncio.to_thread`): sync —
+    блокирующий HTTP+sqlite, иначе он стопорил бы event loop на каждом тике.
+    """
+    while True:
+        await asyncio.to_thread(_background_sync)
+        await asyncio.sleep(_SYNC_INTERVAL_S)
 
 
 @contextmanager
@@ -1385,6 +1415,47 @@ def require_garage61_auth() -> None:
     """Зависимость для Garage61-ручек: без учётки — 401 с диагностикой."""
     if not garage61_auth.has_credentials():
         raise HTTPException(401, "нужен вход в Garage61")
+
+
+class Garage61AppCredentials(BaseModel):
+    """Параметры OAuth-приложения Garage61.
+
+    `client_secret`, если передан непустым, сохраняется в keyring; пустой/
+    отсутствующий — существующий секрет не трогаем (как `api_key` у провайдера).
+    `redirect_uri` по умолчанию берётся из настроек/дефолта бэкенда."""
+
+    client_id: str
+    client_secret: str | None = None
+    redirect_uri: str = ""
+
+
+@app.put("/api/garage61/credentials", response_model=Garage61CredentialsResponse)
+def garage61_save_credentials(body: Garage61AppCredentials) -> dict:
+    """Сохранить параметры OAuth-приложения Garage61 (первичная настройка из UI).
+
+    Без этого шага `/api/garage61/authorize` падает с 422: OAuth-танцу нужен
+    `client_id`. `client_id`/`redirect_uri` — в settings, `client_secret` — в
+    keyring (через `credentials.set_app_credentials`). Пустой `client_secret`
+    оставляет сохранённый секрет как есть; если и его нет — 422. Гейта ручка не
+    несёт: это настройка приложения, а не вход пилота."""
+    from .garage61 import credentials as g61_credentials
+
+    client_id = body.client_id.strip()
+    if not client_id:
+        raise HTTPException(422, "client_id не может быть пустым")
+    redirect_uri = body.redirect_uri.strip() or _GARAGE61_DEFAULT_REDIRECT
+
+    secret = body.client_secret.strip() if body.client_secret else ""
+    if secret:
+        client_secret = secret
+    else:
+        client_secret = g61_credentials.get_client_secret()
+        if not client_secret:
+            raise HTTPException(
+                422, "client_secret не задан: введи секрет приложения"
+            )
+    g61_credentials.set_app_credentials(client_id, redirect_uri, client_secret)
+    return {"saved": True, "secret_present": bool(g61_credentials.get_client_secret())}
 
 
 @app.get("/api/garage61/authorize", response_model=Garage61AuthorizeResponse)
