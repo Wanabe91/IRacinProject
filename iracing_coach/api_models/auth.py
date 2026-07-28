@@ -111,3 +111,15 @@ class Garage61StatusResponse(BaseModel):
     client_id: str
     redirect_uri: str
     online: bool
+
+
+class Garage61CredentialsResponse(BaseModel):
+    """`PUT /api/garage61/credentials` — первичная настройка OAuth-приложения.
+
+    Сохраняет `client_id`/`redirect_uri` в settings (не секреты) и
+    `client_secret` в keyring. Это precondition для `/api/garage61/authorize`:
+    без `client_id` он падает с 422. `secret_present` — флаг для UI, что
+    приложение сконфигурировано (зеркало `key_present` у провайдера)."""
+
+    saved: bool
+    secret_present: bool
