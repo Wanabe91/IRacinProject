@@ -2,8 +2,8 @@
   <div class="wrap">
     <TopBar crumb="Settings" to="/main">
       <template #right>
-        <button class="save-btn" :class="{ 'is-saved': settingsStore.saved }" :disabled="settingsStore.busy" @click="settingsStore.saveAll">
-          {{ settingsStore.saved ? 'Saved ✓' : (settingsStore.busy ? 'Saving…' : 'Save') }}
+        <button class="save-btn" :class="{ 'is-saved': saved }" :disabled="busy" @click="saveAll">
+          {{ saved ? 'Saved ✓' : (busy ? 'Saving…' : 'Save') }}
         </button>
       </template>
     </TopBar>
@@ -32,12 +32,50 @@
           <span class="hint" v-if="authStore.status.last_sync">Последняя синхронизация: {{ authStore.status.last_sync }}</span>
 
           <div class="row">
-            <button class="mini-btn" :disabled="syncing" @click="doSync">
-              {{ syncing ? '…' : 'Синхронизировать' }}
-            </button>
-            <button class="mini-btn" @click="doLogout">Выйти</button>
+            <button class="mini-btn" v-if="authStore.status.authenticated" @click="doLogout">Выйти</button>
           </div>
-          <span class="hint" v-if="syncMsg">{{ syncMsg }}</span>
+        </div>
+
+        <!-- GARAGE61 — внешний эталон для дашборда /analysis. Зеркало блока iRacing:
+             та же разметка/классы, отдельная учётка. Вход — OAuth authorization-
+             code: кнопка уводит на Garage61, callback возвращает на /settings. -->
+        <div class="card">
+          <div class="card-head">
+            <span class="card-dot" :class="g61Store.status.authenticated ? 'accent' : 'muted'"></span>
+            <span class="card-title">Garage61</span>
+          </div>
+
+          <div class="pill" :class="g61Store.status.authenticated ? (g61Store.status.online ? 'ok' : 'bad') : 'neutral'">
+            <span class="led"></span>
+            <span v-if="g61Store.status.authenticated">Вход выполнен · {{ g61Store.status.online ? 'online' : 'offline' }}</span>
+            <span v-else>Не выполнен вход</span>
+          </div>
+
+          <span class="hint" v-if="g61Store.status.authenticated">Client ID: {{ g61Store.status.client_id }}</span>
+
+          <div v-if="!g61Store.status.authenticated" class="config-form">
+            <div class="field">
+              <label>Client ID</label>
+              <input type="text" v-model="g61ClientId" placeholder="ID приложения Garage61">
+            </div>
+            <div class="field">
+              <label>Client secret</label>
+              <div class="row">
+                <input class="grow" :type="g61ShowSecret ? 'text' : 'password'" v-model="g61ClientSecret"
+                       placeholder="Введите для установки/замены — пусто сохраняет существующий" autocomplete="off">
+                <button class="mini-btn" @click="g61ShowSecret = !g61ShowSecret">{{ g61ShowSecret ? 'Hide' : 'Show' }}</button>
+              </div>
+              <span class="hint">Хранится в OS credential store, в файлы не пишется.</span>
+            </div>
+          </div>
+
+          <div class="row">
+            <button class="mini-btn" :disabled="g61Busy || !g61Store.status.authenticated && !g61ClientId" @click="doG61Login">
+              {{ g61Busy ? '…' : (g61Store.status.authenticated ? 'Перевойти' : 'Войти в Garage61') }}
+            </button>
+            <button class="mini-btn" v-if="g61Store.status.authenticated" @click="doG61Logout">Выйти</button>
+          </div>
+          <span class="hint" v-if="g61Msg" style="color:#e8a0a0">{{ g61Msg }}</span>
         </div>
 
         <!-- FILE PATHS -->
@@ -54,7 +92,6 @@
                      :placeholder="settingsStore.telemetryDefault" @blur="settingsStore.validateTelemetryPath">
               <button class="mini-btn" @click="settingsStore.validateTelemetryPath">Check</button>
             </div>
-            <span class="hint">Used by <b style="color:#b0b0b0">iracing-coach import</b> when run without a path.</span>
           </div>
 
           <div class="field">
@@ -187,35 +224,77 @@ import { useRouter } from 'vue-router'
 import TopBar from '@/shared/ui/TopBar.vue'
 import { useSettingsStore } from '@/entities/settings/model/settingsStore'
 import { useAuthStore } from '@/entities/auth/model/authStore'
+import { useGarage61Store } from '@/entities/garage61/model/garage61Store'
 import { api } from '@/shared/api/client'
 
 const router = useRouter()
 const settingsStore = useSettingsStore()
 const authStore = useAuthStore()
+const g61Store = useGarage61Store()
 
-const syncing = ref(false)
-const syncMsg = ref('')
 const testStatus = ref<'idle' | 'testing' | 'ok' | 'bad'>('idle')
 const testError = ref('')
+
+const g61Busy = ref(false)
+const g61Msg = ref('')
+const g61ClientId = ref('')
+const g61ClientSecret = ref('')
+const g61ShowSecret = ref(false)
+
+const busy = ref(false)
+const saved = ref(false)
 
 onMounted(async () => {
   await Promise.all([
     settingsStore.loadSettings(),
     authStore.checkStatus(),
+    g61Store.checkStatus(),
   ])
+  g61ClientId.value = g61Store.status.client_id || ''
 })
 
-async function doSync() {
-  syncing.value = true
-  syncMsg.value = ''
+async function saveAll() {
+  if (busy.value) return
+  busy.value = true
+  saved.value = false
   try {
-    const res = await api.post<{ message?: string }>('/api/auth/sync')
-    syncMsg.value = res.message || 'Синхронизация завершена'
-    await authStore.checkStatus()
-  } catch (e: any) {
-    syncMsg.value = 'Ошибка синхронизации: ' + (e.message || String(e))
+    await settingsStore.saveAll()
+    // Garage61-параметры шлём только если пилот что-то ввёл: пустой client_id
+    // не сохраняем (бэкенд всё равно даст 422), а пустой secret означает
+    // «оставить прежний».
+    if (g61ClientId.value.trim() && !g61Store.status.authenticated) {
+      try {
+        await g61Store.saveApp(g61ClientId.value, g61ClientSecret.value)
+        g61ClientSecret.value = ''
+      } catch (e: any) {
+        alert('Garage61: ' + (e.message || String(e)))
+      }
+    }
+    saved.value = true
+    setTimeout(() => { saved.value = false }, 3000)
   } finally {
-    syncing.value = false
+    busy.value = false
+  }
+}
+
+async function doG61Login() {
+  if (g61Busy.value) return
+  g61Busy.value = true
+  g61Msg.value = ''
+  try {
+    await g61Store.login()
+  } catch (e: any) {
+    g61Msg.value = 'Не удалось начать вход Garage61: ' + (e.message || String(e))
+    g61Busy.value = false
+  }
+}
+
+async function doG61Logout() {
+  g61Msg.value = ''
+  try {
+    await g61Store.logout()
+  } catch (e: any) {
+    g61Msg.value = 'Выход не удался: ' + (e.message || String(e))
   }
 }
 
@@ -331,6 +410,7 @@ select option { background: #141414; }
 }
 
 .field { display: flex; flex-direction: column; gap: 7px; }
+.config-form { display: flex; flex-direction: column; gap: 12px; }
 .field label {
   font-size: 11px;
   letter-spacing: 2px;

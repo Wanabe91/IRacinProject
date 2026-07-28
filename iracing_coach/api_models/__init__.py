@@ -22,6 +22,7 @@ from .auth import (
     AuthStatusResponse,
     Garage61AuthorizeResponse,
     Garage61StatusResponse,
+    Garage61CredentialsResponse,
 )
 
 from .engineer import (
@@ -87,6 +88,7 @@ __all__ = [
     'AuthStatusResponse',
     'Garage61AuthorizeResponse',
     'Garage61StatusResponse',
+    'Garage61CredentialsResponse',
     'AiStatusResponse',
     'SetupItem',
     'SetupResponse',

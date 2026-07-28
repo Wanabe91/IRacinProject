@@ -117,6 +117,11 @@ export interface Garage61AuthorizeResponse {
   state: string;
 }
 
+export interface Garage61CredentialsResponse {
+  saved: boolean;
+  secret_present: boolean;
+}
+
 export interface Garage61StatusResponse {
   authenticated: boolean;
   client_id: string;

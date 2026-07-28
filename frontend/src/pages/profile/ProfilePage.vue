@@ -1,6 +1,10 @@
 <template>
   <div class="wrap">
-    <TopBar crumb="Driver Profile" to="/main" />
+    <TopBar crumb="Driver Profile" to="/main">
+      <template #right>
+        <span class="sync-note" v-if="lastSyncText">{{ lastSyncText }}</span>
+      </template>
+    </TopBar>
 
     <div v-if="profileStore.error" class="banner">{{ profileStore.error }}</div>
 
@@ -123,14 +127,38 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, onUnmounted, ref, computed } from 'vue'
 import TopBar from '@/shared/ui/TopBar.vue'
 import { useProfileStore } from '@/entities/profile/model/profileStore'
+import { useAuthStore } from '@/entities/auth/model/authStore'
 
 const profileStore = useProfileStore()
+const authStore = useAuthStore()
+
+const now = ref(Date.now())
+let timer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
   profileStore.fetchProfile()
+  authStore.checkStatus()
+  timer = setInterval(() => { now.value = Date.now() }, 10000)
+})
+
+onUnmounted(() => {
+  if (timer) clearInterval(timer)
+})
+
+const lastSyncText = computed(() => {
+  const iso = authStore.status.last_sync
+  if (!iso) return ''
+  const t = new Date(iso).getTime()
+  if (isNaN(t)) return ''
+  const s = Math.max(0, Math.round((now.value - t) / 1000))
+  if (s < 60) return 'Обновлено только что'
+  const m = Math.floor(s / 60)
+  if (m < 60) return `Обновлено ${m} мин назад`
+  const h = Math.floor(m / 60)
+  return `Обновлено ${h} ч назад`
 })
 </script>
 
@@ -143,6 +171,12 @@ onMounted(() => {
   max-width: 1180px;
   width: 100%;
   margin: 0 auto;
+}
+
+.sync-note {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: .5px;
 }
 
 .col {
