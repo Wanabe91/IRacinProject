@@ -736,6 +736,14 @@ def check_version(conn: sqlite3.Connection) -> None:
     """
     version = schema_version(conn)
     if version == SCHEMA_VERSION:
+        # Защитная самовосстанавливающая проверка: если версия 8 уже проставлена,
+        # убеждаемся, что и таблицы Garage61, и колонка ai_threads.title присутствуют.
+        refs = _columns(conn, "refs")
+        if "lap_time" not in refs or "duration_s" not in refs:
+            _add_garage61_tables(conn)
+        threads = _columns(conn, "ai_threads")
+        if "title" not in threads:
+            _add_thread_title(conn)
         return
     if version == 0 and not _has_tables(conn):
         raise SchemaVersionError("база ещё не создана — запусти `iracing-coach import`")

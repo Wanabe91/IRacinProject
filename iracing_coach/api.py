@@ -253,11 +253,9 @@ def import_telemetry(body: ImportRequest | None = None) -> dict:
         imported = [r for r in results if not r.skipped]
         skipped = [r for r in results if r.skipped]
 
-        stats = None
-        force = body.force_analyse if body else False
-        cfg = app_settings.load()
-        if imported or force or cfg.auto_analyse:
-            stats = ingest.analyse(conn)
+        # Автоматический пересчёт анализа и reparse при каждом вызове импорта
+        stats = ingest.analyse(conn)
+        ingest.reparse(conn)
     finally:
         conn.close()
 
@@ -561,8 +559,22 @@ def compare(lap: int, reference: int | str | None = None) -> dict:
             reference_kind = kind
             reference_lap_id = int(row["lap_id"]) if row["lap_id"] is not None else None
             ref_trace_path = row["trace_path"]
-            ref_lap_time = float(row["lap_time"])
-            ref_duration = float(row["duration_s"])
+            
+            ref_lap_time_val = row["lap_time"]
+            ref_duration_val = row["duration_s"]
+            if (ref_lap_time_val is None or ref_duration_val is None) and reference_lap_id is not None:
+                ref_lap = conn.execute(
+                    "SELECT lap_time, duration_s FROM laps WHERE id = ?",
+                    (reference_lap_id,),
+                ).fetchone()
+                if ref_lap:
+                    if ref_lap_time_val is None and ref_lap["lap_time"] is not None:
+                        ref_lap_time_val = ref_lap["lap_time"]
+                    if ref_duration_val is None and ref_lap["duration_s"] is not None:
+                        ref_duration_val = ref_lap["duration_s"]
+
+            ref_lap_time = float(ref_lap_time_val) if ref_lap_time_val is not None else 0.0
+            ref_duration = float(ref_duration_val) if ref_duration_val is not None else 0.0
 
         turns = _turns_of(conn, target["track_id"], target["car_id"])
 
