@@ -223,11 +223,9 @@ def import_telemetry(body: ImportRequest | None = None) -> dict:
         imported = [r for r in results if not r.skipped]
         skipped = [r for r in results if r.skipped]
 
-        stats = None
-        force = body.force_analyse if body else False
-        cfg = app_settings.load()
-        if imported or force or cfg.auto_analyse:
-            stats = ingest.analyse(conn)
+        # Автоматический пересчёт анализа и reparse при каждом вызове импорта
+        stats = ingest.analyse(conn)
+        ingest.reparse(conn)
     finally:
         conn.close()
 

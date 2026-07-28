@@ -2,8 +2,8 @@
   <div class="traces">
     <div>
       <div class="trace-head">
-        <span class="lead">Speed (km/h)</span>
-        <span class="key"><span class="key-line"></span>This lap</span>
+        <span class="lead">Скорость / Speed (km/h)</span>
+        <span class="key"><span class="key-line"></span>Текущий круг</span>
         <span class="key"><span class="key-dash"></span>{{ refLabel }}</span>
       </div>
       <svg class="chart" viewBox="0 0 1000 150" height="150" preserveAspectRatio="none">
@@ -40,10 +40,40 @@
 
     <div>
       <div class="trace-head">
-        <span class="key"><span class="key-swatch" style="background: #8fd89a"></span>Throttle</span>
-        <span class="key"><span class="key-swatch" style="background: #ff6b6b"></span>Brake</span>
+        <span class="key"><span class="key-swatch" style="background: #8fd89a"></span>Газ / Throttle</span>
+        <span class="key"><span class="key-swatch" style="background: #ff6b6b"></span>Тормоз / Brake</span>
       </div>
       <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
+        <line
+          v-for="g in [0.25, 0.5, 0.75]"
+          :key="g"
+          x1="0"
+          :y1="110 * g"
+          x2="1000"
+          :y2="110 * g"
+          stroke="rgba(255,255,255,.05)"
+          stroke-width="1"
+        />
+        <path
+          v-if="throttleRefPath"
+          :d="throttleRefPath"
+          fill="none"
+          stroke="#8fd89a"
+          stroke-width="1.5"
+          stroke-dasharray="4 4"
+          opacity=".7"
+          vector-effect="non-scaling-stroke"
+        />
+        <path
+          v-if="brakeRefPath"
+          :d="brakeRefPath"
+          fill="none"
+          stroke="#ff6b6b"
+          stroke-width="1.5"
+          stroke-dasharray="4 4"
+          opacity=".7"
+          vector-effect="non-scaling-stroke"
+        />
         <path
           v-if="throttlePath"
           :d="throttlePath"
@@ -65,8 +95,7 @@
 
     <div>
       <div class="trace-head">
-        <span class="lead">Delta to reference (s)</span>
-        <span>{{ deltaScale }}</span>
+        <span class="lead">Дельта к эталону / Delta (s)</span>
       </div>
       <svg class="chart" viewBox="0 0 1000 110" height="110" preserveAspectRatio="none">
         <line
@@ -92,7 +121,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ref, computed } from 'vue'
 import type { TraceData } from '@/entities/lap/model/lapStore'
 
 const props = withDefaults(
@@ -145,30 +174,75 @@ const speedRefPath = computed(() => {
     .join(' ')
 })
 
+function getPedalDivisor(arr: number[]): number {
+  if (!arr || !arr.length) return 1
+  let max = 0
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] > max) max = arr[i]
+  }
+  return max > 1.05 ? 100 : 1
+}
+
 const throttlePath = computed(() => {
   if (!props.trace || !props.trace.channels?.Throttle) return ''
   const th = props.trace.channels.Throttle
   const pct = props.trace.distance_pct || th.map((_, i) => i / (th.length - 1))
+  const divisor = getPedalDivisor(th)
 
   const pts = th.map((v, i) => {
+    const norm = Math.min(Math.max(v / divisor, 0), 1)
     const x = (pct[i] * W).toFixed(1)
-    const y = (H_PEDALS - (v / 100) * (H_PEDALS - 10) - 5).toFixed(1)
+    const y = (H_PEDALS - norm * (H_PEDALS - 10) - 5).toFixed(1)
     return `${i === 0 ? 'M' : 'L'}${x},${y}`
   })
   return `${pts.join(' ')} L${W},${H_PEDALS} L0,${H_PEDALS} Z`
+})
+
+const throttleRefPath = computed(() => {
+  if (!props.refTrace || !props.refTrace.channels?.Throttle) return ''
+  const th = props.refTrace.channels.Throttle
+  const pct = props.refTrace.distance_pct || th.map((_, i) => i / (th.length - 1))
+  const divisor = getPedalDivisor(th)
+
+  return th
+    .map((v, i) => {
+      const norm = Math.min(Math.max(v / divisor, 0), 1)
+      const x = (pct[i] * W).toFixed(1)
+      const y = (H_PEDALS - norm * (H_PEDALS - 10) - 5).toFixed(1)
+      return `${i === 0 ? 'M' : 'L'}${x},${y}`
+    })
+    .join(' ')
 })
 
 const brakePath = computed(() => {
   if (!props.trace || !props.trace.channels?.Brake) return ''
   const br = props.trace.channels.Brake
   const pct = props.trace.distance_pct || br.map((_, i) => i / (br.length - 1))
+  const divisor = getPedalDivisor(br)
 
   const pts = br.map((v, i) => {
+    const norm = Math.min(Math.max(v / divisor, 0), 1)
     const x = (pct[i] * W).toFixed(1)
-    const y = (H_PEDALS - (v / 100) * (H_PEDALS - 10) - 5).toFixed(1)
+    const y = (H_PEDALS - norm * (H_PEDALS - 10) - 5).toFixed(1)
     return `${i === 0 ? 'M' : 'L'}${x},${y}`
   })
   return `${pts.join(' ')} L${W},${H_PEDALS} L0,${H_PEDALS} Z`
+})
+
+const brakeRefPath = computed(() => {
+  if (!props.refTrace || !props.refTrace.channels?.Brake) return ''
+  const br = props.refTrace.channels.Brake
+  const pct = props.refTrace.distance_pct || br.map((_, i) => i / (br.length - 1))
+  const divisor = getPedalDivisor(br)
+
+  return br
+    .map((v, i) => {
+      const norm = Math.min(Math.max(v / divisor, 0), 1)
+      const x = (pct[i] * W).toFixed(1)
+      const y = (H_PEDALS - norm * (H_PEDALS - 10) - 5).toFixed(1)
+      return `${i === 0 ? 'M' : 'L'}${x},${y}`
+    })
+    .join(' ')
 })
 </script>
 

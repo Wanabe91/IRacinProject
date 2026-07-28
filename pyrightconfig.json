@@ -1,6 +1,5 @@
 {
-  "include": ["web/app"],
-  "exclude": ["web/vendor", "web/fonts"],
-  "typeCheckingMode": "strict",
-  "typeshedPath": "./web"
+  "include": ["iracing_coach", "tests"],
+  "exclude": ["web", "frontend", ".venv"],
+  "typeCheckingMode": "basic"
 }

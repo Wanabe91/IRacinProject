@@ -45,6 +45,10 @@ def cmd_import(args: argparse.Namespace) -> int:
             f"анализ: трасс {stats['tracks']}, кругов {stats['laps']},"
             f" подсказок {stats['findings']}"
         )
+    
+    reparse_results = ingest.reparse(conn, args.traces)
+    reparse_done = [r for r in reparse_results if not r.skipped]
+    print(f"reparse: обновлено сессий: {len(reparse_done)}")
     conn.close()
     return 0
 
